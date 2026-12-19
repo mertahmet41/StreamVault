@@ -1,34 +1,15 @@
-# Python
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
-.Python
-env/
-venv/
-.venv/
-ENV/
-
-# PyInstaller / Build
+*.spec
 build/
 dist/
-*.spec
-
-# Downloads / User Output
-Indirilen_Mediyalar/
-Indirilen_Muzikler/
-*.mp4
-*.mp3
-*.part
-*.ytdl
-
-# Playwright / Browsers
-.playwright/
-
-# OS / Editor
-.DS_Store
-Thumbs.db
-desktop.ini
-.vscode/
-.idea/
-*.lnk
+.venv/
+venv/
+env/
+StreamVault_Data/
+Downloads/
+vendor/
+*.log
+*.tmp
+.pytest_cache/

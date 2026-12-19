@@ -1,1 +1,1 @@
-# Tests package
+"""Automated test suite for StreamVault."""

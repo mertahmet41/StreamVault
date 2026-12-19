@@ -1,4 +1,4 @@
-customtkinter>=6.0.0
-yt-dlp>=2024.1.0
-playwright>=1.40.0
-rich>=13.7.0
+PySide6-Essentials>=6.7.0
+yt-dlp[default]>=2025.1.0
+imageio-ffmpeg>=0.5.1
+certifi>=2024.2.2
