@@ -4,6 +4,15 @@ All notable changes to **StreamVault** (maintained by **Wumpus**) are documented
 
 ---
 
+## [8.1.0] - 2026-12-20
+
+### Smart Multi-Group Sequential Engine & Generic HLS/HTML5 Stream Discovery
+- **Smart Group/Season Auto-Advance (`enqueue_smart_sequence`):** When downloading across multi-group or multi-season URL ranges (e.g., Group 2 Item 3 through Group 4 Item 1), StreamVault now detects the end of each intermediate group automatically upon encountering unavailable items and advances seamlessly to `Item 1` of the next group until reaching the target endpoint.
+- **Complex Suffixed URL Template Parser & Editable Template Field:** Improved parametric URL template detection to preserve parent slug identifiers and trailing quality/revision suffixes (e.g., `.../collection-6/season-{sezon}/episode-{bolum}-hd/`) while exposing an editable URL template field in the UI.
+- **Standards-Based HTML5 / HLS (`.m3u8`) / DASH (`.mpd`) Discovery:** Enhanced pure-HTTP stream discovery for standard self-hosted HTML5 players (`<video>`, `<source>`, OpenGraph `og:video`, relative/absolute `.m3u8` and `.mpd` manifests, JSON player configs, and standard `<iframe src>` embeds) with automatic `Referer` and `Origin` header propagation in both the Media Analyzer and Download Queue.
+
+---
+
 ## [8.0.0] - 2026-12-20
 
 ### Multi-Language Localization & Bilingual Documentation

@@ -24,7 +24,8 @@ Built exclusively on **Qt 6 (C++ Widgets)**, StreamVault runs with low memory ov
   - **Video:** Best Quality (Auto), 2160p (4K), 1440p (2K), 1080p, 720p, 480p, 360p in `MP4`, `MKV`, or `WEBM` containers.
   - **Audio:** `MP3` (320 / 256 / 192 / 128 kbps), `FLAC` (lossless), `WAV`, `M4A`, and `OPUS` with automatic ID3 title/artist metadata and embedded cover artwork.
   - **SponsorBlock & Clip Trimming:** Automatically strip sponsor/intro/self-promo segments via SponsorBlock, or download only a specific `HH:MM:SS` start-to-end clip range.
-- **Batch Queue & Parametric URL Series Generator:** Import `.txt` link lists, monitor clipboard links, or automatically expand numbered URL patterns (`module-01/lesson-01.mp4`, `s01e01`, `[01-12]`) with an interactive preview table.
+- **Batch Queue & Smart Multi-Season Parametric URL Series:** Import `.txt` link lists, monitor clipboard links, or expand complex suffixed URL patterns (`.../archive-6/season-1/episode-4-hd/`, `s01e01`, `[01-12]`) with an editable `{sezon}`/`{bolum}` template, interactive preview table, and **Smart Auto-Advance** across groups/seasons when intermediate episode counts vary.
+- **Standards-Based HTML5 & HLS/DASH Stream Discovery:** Pure-HTTP detection for standard `<video>`, `<source>`, OpenGraph video tags, relative/absolute `.m3u8` (HLS) and `.mpd` (DASH) manifests, and standard embedded `<iframe src>` players with automatic `Origin`/`Referer` header forwarding.
 - **Spotify Collection Resolver:** Resolve single Spotify tracks, full albums, and playlists into artist-matched high-bitrate audio downloads.
 - **Offline Local FFmpeg Studio Toolbox:** Process local media files without internet connectivity:
   - Format conversion & lossless container remuxing (`MKV <-> MP4`, video to `MP3`/`FLAC`/`WAV`/`M4A`/`OPUS`)

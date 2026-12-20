@@ -181,7 +181,7 @@ class MainWindow(QMainWindow):
                             cur = self.txt_batch_urls.toPlainText().strip()
                             self.txt_batch_urls.setPlainText(f"{cur}\n{content}".strip() if cur else content)
                             self.nav_buttons[1].click()
-                            self.batch_tabs.setCurrentIndex(0)
+                            self.batch_tabs.setCurrentIndex(1)
                             return
                     elif local_p.suffix.lower() in LOCAL_MEDIA_EXTS and local_p.is_file():
                         self.input_local_file.setText(str(local_p))
@@ -760,64 +760,11 @@ class MainWindow(QMainWindow):
 
         self.batch_tabs = QTabWidget()
 
-        tab_multi = QWidget()
-        m_vbox = QVBoxLayout(tab_multi)
-        m_vbox.setContentsMargins(16, 14, 16, 14)
-        m_vbox.setSpacing(10)
-
-        top_tools = QHBoxLayout()
-        self.lbl_one_per_line = QLabel("")
-        top_tools.addWidget(self.lbl_one_per_line)
-        top_tools.addStretch(1)
-
-        self.btn_load_txt = QPushButton("")
-        self.btn_load_txt.clicked.connect(self._import_batch_txt)
-        self.btn_paste_batch = QPushButton("")
-        self.btn_paste_batch.clicked.connect(self._paste_batch_urls)
-        self.btn_clear_batch = QPushButton("")
-        self.btn_clear_batch.clicked.connect(lambda: self.txt_batch_urls.clear())
-
-        top_tools.addWidget(self.btn_load_txt)
-        top_tools.addWidget(self.btn_paste_batch)
-        top_tools.addWidget(self.btn_clear_batch)
-        m_vbox.addLayout(top_tools)
-
-        self.txt_batch_urls = QPlainTextEdit()
-        self.txt_batch_urls.setPlaceholderText(
-            "https://www.youtube.com/watch?v=...\nhttps://vimeo.com/...\nhttps://example.org/media/file.mp4"
-        )
-        m_vbox.addWidget(self.txt_batch_urls, 1)
-
-        b_opts = QHBoxLayout()
-        self.lbl_output_profile = QLabel("")
-        b_opts.addWidget(self.lbl_output_profile)
-        self.combo_batch_profile = QComboBox()
-        self.combo_batch_profile.addItems([
-            "Video MP4 - Auto Best",
-            "Video MP4 - 1080p Full HD",
-            "Video MP4 - 720p HD",
-            "Video MKV - Auto Best",
-            "Audio MP3 - 320 kbps",
-            "Audio MP3 - 192 kbps",
-            "Audio FLAC - Lossless",
-        ])
-        b_opts.addWidget(self.combo_batch_profile)
-        b_opts.addStretch(1)
-
-        self.btn_start_batch = QPushButton("")
-        self.btn_start_batch.setProperty("btnRole", "primary")
-        self.btn_start_batch.setMinimumHeight(38)
-        self.btn_start_batch.setIcon(make_vector_icon("batch", "#FFFFFF", 17))
-        self.btn_start_batch.clicked.connect(self.enqueue_batch_urls)
-        b_opts.addWidget(self.btn_start_batch)
-        m_vbox.addLayout(b_opts)
-
-        self.batch_tabs.addTab(tab_multi, "")
-
+        # Tab 1 (Primary): Parametric URL Series / Multi-Season Sequential Downloader
         tab_seq = QWidget()
         s_vbox = QVBoxLayout(tab_seq)
-        s_vbox.setContentsMargins(16, 14, 16, 14)
-        s_vbox.setSpacing(10)
+        s_vbox.setContentsMargins(16, 12, 16, 12)
+        s_vbox.setSpacing(8)
 
         seq_row = QHBoxLayout()
         self.input_seq_url = QLineEdit()
@@ -831,6 +778,14 @@ class MainWindow(QMainWindow):
         seq_row.addWidget(self.btn_parse_seq)
         s_vbox.addLayout(seq_row)
 
+        tmpl_row = QHBoxLayout()
+        self.lbl_detected_tmpl = QLabel("")
+        tmpl_row.addWidget(self.lbl_detected_tmpl)
+        self.input_seq_template = QLineEdit()
+        self.input_seq_template.setPlaceholderText("https://archive.example.org/series/title/season-{sezon}/episode-{bolum}/")
+        tmpl_row.addWidget(self.input_seq_template, 1)
+        s_vbox.addLayout(tmpl_row)
+
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(8)
@@ -840,9 +795,16 @@ class MainWindow(QMainWindow):
         self.input_seq_name = QLineEdit("Collection")
         grid.addWidget(self.input_seq_name, 0, 1, 1, 3)
 
+        self.lbl_max_per_group = QLabel("")
+        grid.addWidget(self.lbl_max_per_group, 0, 4)
+        self.spin_max_per_group = QSpinBox()
+        self.spin_max_per_group.setRange(1, 500)
+        self.spin_max_per_group.setValue(24)
+        grid.addWidget(self.spin_max_per_group, 0, 5)
+
         self.lbl_seq_status = QLabel("")
         self.lbl_seq_status.setStyleSheet("color: #0284C7; font-weight: 600;")
-        grid.addWidget(self.lbl_seq_status, 0, 4, 1, 4)
+        grid.addWidget(self.lbl_seq_status, 0, 6, 1, 2)
 
         self.lbl_g_start = QLabel("")
         grid.addWidget(self.lbl_g_start, 1, 0)
@@ -874,6 +836,10 @@ class MainWindow(QMainWindow):
 
         s_vbox.addLayout(grid)
 
+        self.chk_smart_advance = QCheckBox("")
+        self.chk_smart_advance.setChecked(True)
+        s_vbox.addWidget(self.chk_smart_advance)
+
         self.table_seq_preview = QTableWidget(0, 3)
         self.table_seq_preview.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table_seq_preview.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -897,6 +863,61 @@ class MainWindow(QMainWindow):
         s_vbox.addLayout(seq_actions)
 
         self.batch_tabs.addTab(tab_seq, "")
+
+        # Tab 2: Multi-URL Batch List
+        tab_multi = QWidget()
+        m_vbox = QVBoxLayout(tab_multi)
+        m_vbox.setContentsMargins(16, 14, 16, 14)
+        m_vbox.setSpacing(10)
+
+        top_tools = QHBoxLayout()
+        self.lbl_one_per_line = QLabel("")
+        top_tools.addWidget(self.lbl_one_per_line)
+        top_tools.addStretch(1)
+
+        self.btn_load_txt = QPushButton("")
+        self.btn_load_txt.clicked.connect(self._import_batch_txt)
+        self.btn_paste_batch = QPushButton("")
+        self.btn_paste_batch.clicked.connect(self._paste_batch_urls)
+        self.btn_clear_batch = QPushButton("")
+        self.btn_clear_batch.clicked.connect(lambda: self.txt_batch_urls.clear())
+
+        top_tools.addWidget(self.btn_load_txt)
+        top_tools.addWidget(self.btn_paste_batch)
+        top_tools.addWidget(self.btn_clear_batch)
+        m_vbox.addLayout(top_tools)
+
+        self.txt_batch_urls = QPlainTextEdit()
+        self.txt_batch_urls.setPlaceholderText(
+            "https://www.youtube.com/watch?v=...\nhttps://vimeo.com/...\nhttps://example.org/media/stream.m3u8"
+        )
+        m_vbox.addWidget(self.txt_batch_urls, 1)
+
+        b_opts = QHBoxLayout()
+        self.lbl_output_profile = QLabel("")
+        b_opts.addWidget(self.lbl_output_profile)
+        self.combo_batch_profile = QComboBox()
+        self.combo_batch_profile.addItems([
+            "Video MP4 - Auto Best",
+            "Video MP4 - 1080p Full HD",
+            "Video MP4 - 720p HD",
+            "Video MKV - Auto Best",
+            "Audio MP3 - 320 kbps",
+            "Audio MP3 - 192 kbps",
+            "Audio FLAC - Lossless",
+        ])
+        b_opts.addWidget(self.combo_batch_profile)
+        b_opts.addStretch(1)
+
+        self.btn_start_batch = QPushButton("")
+        self.btn_start_batch.setProperty("btnRole", "primary")
+        self.btn_start_batch.setMinimumHeight(38)
+        self.btn_start_batch.setIcon(make_vector_icon("batch", "#FFFFFF", 17))
+        self.btn_start_batch.clicked.connect(self.enqueue_batch_urls)
+        b_opts.addWidget(self.btn_start_batch)
+        m_vbox.addLayout(b_opts)
+
+        self.batch_tabs.addTab(tab_multi, "")
         vbox.addWidget(self.batch_tabs, 1)
         return page
 
@@ -947,6 +968,16 @@ class MainWindow(QMainWindow):
 
         self.nav_buttons[3].click()
 
+    def _resolve_active_sequence_template(self) -> Optional[str]:
+        manual = self.input_seq_template.text().strip()
+        if manual and ("{bolum" in manual or "{item" in manual):
+            return manual
+        url = self.input_seq_url.text().strip()
+        tmpl, _, _, _ = parse_sequence_template(url)
+        if tmpl:
+            self.input_seq_template.setText(tmpl)
+        return tmpl
+
     def _auto_parse_sequence_url(self) -> None:
         url = self.input_seq_url.text().strip()
         if len(url) < 8:
@@ -954,6 +985,7 @@ class MainWindow(QMainWindow):
         tmpl, g_val, i_val, clean_name = parse_sequence_template(url)
         if tmpl and i_val is not None:
             gv = g_val or 1
+            self.input_seq_template.setText(tmpl)
             self.input_seq_name.setText(clean_name)
             self.spin_g_start.setValue(gv)
             self.spin_g_end.setValue(gv)
@@ -964,8 +996,7 @@ class MainWindow(QMainWindow):
             self.lbl_seq_status.setText(self.t("seq_failed"))
 
     def preview_url_sequence(self) -> bool:
-        url = self.input_seq_url.text().strip()
-        tmpl, _, _, _ = parse_sequence_template(url)
+        tmpl = self._resolve_active_sequence_template()
         if not tmpl:
             QMessageBox.warning(self, self.t("msg_missing_title"), self.t("seq_failed"))
             return False
@@ -975,7 +1006,8 @@ class MainWindow(QMainWindow):
         if (ge < gs) or (ge == gs and ie < is_):
             return False
 
-        items = expand_url_sequence(tmpl, gs, is_, ge, ie)
+        max_per_g = self.spin_max_per_group.value()
+        items = expand_url_sequence(tmpl, gs, is_, ge, ie, items_per_group=max_per_g)
         self._sequence_preview_items = items
         col_name = sanitize_filename(self.input_seq_name.text().strip(), "Collection")
 
@@ -990,12 +1022,35 @@ class MainWindow(QMainWindow):
         return True
 
     def enqueue_url_sequence(self) -> None:
+        tmpl = self._resolve_active_sequence_template()
+        if not tmpl:
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("seq_failed"))
+            return
+
+        gs, is_ = self.spin_g_start.value(), self.spin_i_start.value()
+        ge, ie = self.spin_g_end.value(), self.spin_i_end.value()
+        if (ge < gs) or (ge == gs and ie < is_):
+            return
+
+        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Collection")
+        if self.chk_smart_advance.isChecked():
+            self.download_manager.enqueue_smart_sequence(
+                template_url=tmpl,
+                collection_name=col_name,
+                group_start=gs,
+                item_start=is_,
+                group_end=ge,
+                item_end=ie,
+                max_items_per_group=max(self.spin_max_per_group.value(), ie, is_),
+            )
+            self.nav_buttons[3].click()
+            return
+
         if not self._sequence_preview_items and not self.preview_url_sequence():
             return
         if not self._sequence_preview_items:
             return
 
-        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Collection")
         for gen_url, g_num, i_num in self._sequence_preview_items:
             fname = f"{col_name}_G{g_num:02d}_E{i_num:02d}"
             sub = os.path.join(col_name, f"Group_{g_num:02d}")
@@ -1804,8 +1859,11 @@ class MainWindow(QMainWindow):
         # Page 2
         self.lbl_p2_title.setText(self.t("p2_title"))
         self.lbl_p2_desc.setText(self.t("p2_desc"))
-        self.batch_tabs.setTabText(0, self.t("tab_multi_list"))
-        self.batch_tabs.setTabText(1, self.t("tab_param_seq"))
+        self.batch_tabs.setTabText(0, self.t("tab_param_seq"))
+        self.batch_tabs.setTabText(1, self.t("tab_multi_list"))
+        self.lbl_detected_tmpl.setText(self.t("lbl_detected_tmpl"))
+        self.lbl_max_per_group.setText(self.t("lbl_max_per_group"))
+        self.chk_smart_advance.setText(self.t("chk_smart_advance"))
         self.lbl_one_per_line.setText(self.t("lbl_one_per_line"))
         self.btn_load_txt.setText(self.t("btn_load_txt"))
         self.btn_paste_batch.setText(self.t("btn_paste_add"))

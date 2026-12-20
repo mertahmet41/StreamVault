@@ -24,7 +24,8 @@ Uygulama tamamen yerel C++ masaüstü bileşenleriyle çalışır; Electron, Web
   - **Video:** Otomatik En İyi Kalite, 2160p (4K), 1440p (2K), 1080p, 720p, 480p, 360p çözünürlük seçenekleri; `MP4`, `MKV` ve `WEBM` kapsayıcı desteği.
   - **Ses:** `MP3` (320 / 256 / 192 / 128 kbps), `FLAC` (kayıpsız), `WAV`, `M4A` ve `OPUS` profilleri; otomatik ID3 başlık/sanatçı üst verisi ve gömülü albüm kapağı görseli.
   - **SponsorBlock ve Kesit Alma:** Videolardaki sponsorlu bölümleri SponsorBlock ile otomatik temizleme veya yalnızca belirtilen `SS:DD:SN` başlangıç-bitiş aralığını indirme.
-- **Toplu Kuyruk ve Parametrik URL Serisi:** `.txt` dosyasından bağlantı içe aktarma, pano izleyici ve ardışık numaralı adreslerden (`modul-01/ders-01.mp4`, `s01e01`, `[01-12]`) önizleme tablolu otomatik URL serisi oluşturma.
+- **Toplu Kuyruk ve Akıllı Çok Sezonlu Parametrik URL Serisi:** `.txt` dosyasından bağlantı içe aktarma, pano izleyici ve karmaşık sonekli adreslerden (`.../arsiv-6/sezon-1/bolum-4-hd/`, `s01e01`, `[01-12]`) düzenlenebilir `{sezon}`/`{bolum}` şablonu üretme. Ara sezonlardaki bölüm sayısı bilinmese bile bölüm bittiğinde otomatik bir sonraki sezonun 1. bölümüne geçen **Akıllı Sezon/Grup Geçişi** desteği.
+- **Standart HTML5 ve HLS/DASH Akış Keşfi:** Standart `<video>`, `<source>`, OpenGraph video etiketleri, göreceli/mutlak `.m3u8` (HLS) ve `.mpd` (DASH) akışları ile standart gömülü `<iframe src>` oynatıcılarını tarayıcısız saf HTTP ile algılama ve `Origin`/`Referer` başlıklarını otomatik iletme.
 - **Spotify Koleksiyon Çözümleyici:** Tekil Spotify parçalarının yanı sıra albüm ve çalma listelerinin tamamını sanatçı-eser eşleşmesiyle yüksek kaliteli ses olarak indirme.
 - **Çevrimdışı Yerel FFmpeg Medya Araçları:** İnternet bağlantısı olmadan yerel medya dosyalarını işleme:
   - Format dönüştürme ve kayıpsız kapsayıcı kopyalama (`MKV <-> MP4`, videodan `MP3`/`FLAC`/`WAV`/`M4A`/`OPUS`)

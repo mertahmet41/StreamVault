@@ -176,13 +176,29 @@ def parse_sequence_template(sample_url: str) -> Tuple[Optional[str], Optional[in
             g_val, i_val = int(g_orig), int(i_orig)
             g_span, i_span = m_x.span(1), m_x.span(2)
 
-    # 3. Explicit group/season and episode/part/lesson keywords
+    # 3. Explicit group/season and episode/part/lesson keywords (handles suffixed tokens like episode-4-hd15)
     if g_val is None or i_val is None:
-        m_g_pre = re.search(r"(?:^|[\/\-_])(\d+)[-_]?(?:sezon|season|modul|module)(?:[\/\-_.]|$)", decoded, re.IGNORECASE)
-        m_g_post = re.search(r"(?:sezon|season|modul|module)[-_]?(\d+)(?:[\/\-_.]|$)", decoded, re.IGNORECASE)
+        m_g_pre = re.search(
+            r"(?:^|[\/\-_])(\d+)[-_]?(?:sezon|season|modul|module)(?=[\/\-_.]|$)",
+            decoded,
+            re.IGNORECASE,
+        )
+        m_g_post = re.search(
+            r"(?:^|[\/\-_])(?:sezon|season|modul|module)[-_]?(\d+)(?=[\/\-_.]|$)",
+            decoded,
+            re.IGNORECASE,
+        )
 
-        m_i_pre = re.search(r"(?:^|[\/\-_])(\d+)[-_]?(?:bolum|bölüm|episode|ep|part|ders|lesson)(?:[\/\-_.]|$)", decoded, re.IGNORECASE)
-        m_i_post = re.search(r"(?:bolum|bölüm|episode|ep|part|ders|lesson)[-_]?(\d+)(?:[\/\-_.]|$)", decoded, re.IGNORECASE)
+        m_i_pre = re.search(
+            r"(?:^|[\/\-_])(\d+)[-_]?(?:bolum|bölüm|episode|ep|part|ders|lesson)(?=[\/\-_.]|$)",
+            decoded,
+            re.IGNORECASE,
+        )
+        m_i_post = re.search(
+            r"(?:^|[\/\-_])(?:bolum|bölüm|episode|ep|part|ders|lesson)[-_]?(\d+)(?=[\/\-_.]|$)",
+            decoded,
+            re.IGNORECASE,
+        )
 
         if g_val is None:
             if m_g_pre:
@@ -236,17 +252,22 @@ def parse_sequence_template(sample_url: str) -> Tuple[Optional[str], Optional[in
     segments = [seg for seg in decoded.strip("/").split("/") if seg]
     skip_words = {
         "media", "videos", "video", "watch", "stream", "series",
-        "dizi", "diziler", "courses", "files", "belgesel", "arsiv",
+        "dizi", "diziler", "courses", "course", "files", "belgesel", "arsiv", "izle",
     }
     clean_title = "Koleksiyon"
     for seg in reversed(segments):
         cand = re.sub(r"\.(html|htm|php|mp4|mkv|m3u8|webm|mp3)$", "", seg, flags=re.IGNORECASE)
         if cand.lower() in skip_words:
             continue
+        # If this segment is purely a season/episode segment (e.g. 'bolum-4-hd15' or 'sezon-1'), skip to parent slug
+        if re.match(r"^(?:\d+[-_]?)?(?:sezon|season|modul|module|bolum|bölüm|episode|ep|part|ders|lesson)[-_]?\d+", cand, re.IGNORECASE):
+            continue
         cand = re.sub(r"(\d+)?[-_]?(sezon|season|modul|module)[-_]?(\d+)?", "", cand, flags=re.IGNORECASE)
-        cand = re.sub(r"(\d+)?[-_]?(bolum|bölüm|episode|ep|part|ders|lesson)[-_]?(\d+)?", "", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"(\d+)?[-_]?(bolum|bölüm|episode|ep|part|ders|lesson)[-_]?(\d+)?(?:[-_][a-zA-Z]{1,4}\d*)?", "", cand, flags=re.IGNORECASE)
         cand = re.sub(r"[sS]\d+[eE]\d+", "", cand)
         cand = re.sub(r"\d+[xX]\d+", "", cand)
+        cand = re.sub(r"(?:^|[-_])(izle|watch|hd\d*|full|1080p|720p)(?=[-_]|$)", "", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"[-_]\d+$", "", cand)
         cand = re.sub(r"\d+", "", cand)
         cand = re.sub(r"[-_]+", " ", cand).strip()
         if cand and cand.lower() not in skip_words:
@@ -256,21 +277,33 @@ def parse_sequence_template(sample_url: str) -> Tuple[Optional[str], Optional[in
     return template_url, g_val, i_val, clean_title
 
 
+def format_sequence_url(template_url: str, group_num: int, item_num: int) -> str:
+    """Safely format a URL template containing {sezon} and/or {bolum} placeholders."""
+    try:
+        return template_url.format(sezon=group_num, bolum=item_num, group=group_num, item=item_num)
+    except Exception:
+        out = re.sub(r"\{sezon(?::[^}]+)?\}", str(group_num), template_url)
+        out = re.sub(r"\{bolum(?::[^}]+)?\}", str(item_num), out)
+        return out
+
+
 def expand_url_sequence(
     template_url: str,
     group_start: int,
     item_start: int,
     group_end: int,
     item_end: int,
-    items_per_group: int = 12,
+    items_per_group: int = 24,
 ) -> List[Tuple[str, int, int]]:
     """Expand a parsed URL template across the requested group/item range."""
     results: List[Tuple[str, int, int]] = []
-    has_group_token = "{sezon" in template_url
+    has_group_token = ("{sezon" in template_url) or ("{group" in template_url)
 
     if not has_group_token or group_start == group_end:
+        if item_end < item_start:
+            return results
         for b_num in range(item_start, item_end + 1):
-            formatted = template_url.format(sezon=group_start, bolum=b_num)
+            formatted = format_sequence_url(template_url, group_start, b_num)
             results.append((formatted, group_start, b_num))
             if len(results) >= 500:
                 break
@@ -278,9 +311,9 @@ def expand_url_sequence(
 
     for s_num in range(group_start, group_end + 1):
         start_b = item_start if s_num == group_start else 1
-        end_b = item_end if s_num == group_end else max(item_end, items_per_group)
+        end_b = item_end if s_num == group_end else max(start_b, items_per_group)
         for b_num in range(start_b, end_b + 1):
-            formatted = template_url.format(sezon=s_num, bolum=b_num)
+            formatted = format_sequence_url(template_url, s_num, b_num)
             results.append((formatted, s_num, b_num))
             if len(results) >= 500:
                 return results
@@ -366,47 +399,150 @@ def resolve_spotify_title(url: str) -> str:
     return url.strip()
 
 
-def discover_direct_media_url(page_url: str) -> Optional[str]:
+AD_OR_NON_MEDIA_PATTERNS = (
+    "doubleclick",
+    "googleads",
+    "googlesyndication",
+    "googletagmanager",
+    "adservice",
+    "analytics",
+    "facebook.com/plugins",
+    "disqus.com",
+    "recaptcha",
+    "cloudflare.com/cdn-cgi",
+)
+
+
+def _extract_streams_from_html(base_url: str, raw_html: str) -> List[str]:
+    """Extract standard HTML5 <video>/<source>, OpenGraph video, and HLS/DASH/MP4 manifest URLs."""
+    text = html.unescape(raw_html)
+    text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\u0026", "&")
+
+    found: List[str] = []
+    seen: set[str] = set()
+
+    def _add(cand: str) -> None:
+        cleaned = cand.strip().strip("\"'<>\\ ")
+        if not cleaned or cleaned.startswith(("blob:", "data:", "javascript:", "mailto:")):
+            return
+        full = urllib.parse.urljoin(base_url, cleaned)
+        if not full.startswith(("http://", "https://")):
+            return
+        low = full.lower()
+        if any(bad in low for bad in AD_OR_NON_MEDIA_PATTERNS):
+            return
+        if full not in seen:
+            seen.add(full)
+            found.append(full)
+
+    patterns = (
+        # 1. Explicit HLS (.m3u8) and DASH (.mpd) manifests (absolute or relative)
+        r'["\']([^"\'<>\\\s]+?\.(?:m3u8|mpd)(?:\?[^"\'<>\\\s]*)?)["\']',
+        r'(https?://[^\s"\'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"\'<>\\]*)?)',
+        # 2. HTML5 <source> and <video> tags
+        r'<source[^>]+src=["\']([^"\']+)["\']',
+        r'<video[^>]+src=["\']([^"\']+)["\']',
+        # 3. OpenGraph video metadata tags
+        r'<meta[^>]+property=["\']og:video(?::secure_url|:url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        # 4. Standard JSON/JS player source fields (Video.js, HLS.js, Plyr, JWPlayer)
+        r'(?:file|src|source|hls|stream|video_url)\s*["\']?\s*:\s*["\']([^"\']+\.(?:m3u8|mpd|mp4|webm|m4v)(?:\?[^"\']*)?)["\']',
+        # 5. Direct MP4/WebM links
+        r'(https?://[^\s"\'<>\\]+?\.(?:mp4|webm)(?:\?[^\s"\'<>\\]*)?)',
+    )
+
+    for pat in patterns:
+        for match in re.finditer(pat, text, re.IGNORECASE):
+            _add(match.group(1))
+
+    return found
+
+
+def _extract_embed_iframes(base_url: str, raw_html: str) -> List[str]:
+    """Extract standard HTML5 <iframe src='...'> player URLs (excluding ads/widgets)."""
+    text = html.unescape(raw_html).replace(r"\/", "/")
+    iframes: List[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(
+        r'<iframe[^>]+(?:data-src|src)=["\']([^"\']+)["\']',
+        text,
+        re.IGNORECASE,
+    ):
+        raw_src = match.group(1).strip()
+        if not raw_src or raw_src.startswith(("javascript:", "about:", "data:")):
+            continue
+        full = urllib.parse.urljoin(base_url, raw_src)
+        low = full.lower()
+        if not full.startswith(("http://", "https://")):
+            continue
+        if any(bad in low for bad in AD_OR_NON_MEDIA_PATTERNS):
+            continue
+        if full not in seen and full != base_url:
+            seen.add(full)
+            iframes.append(full)
+    return iframes[:5]
+
+
+def discover_media_candidates(page_url: str) -> List[Tuple[str, str]]:
     """
-    Lightweight pure-HTTP inspection for pages hosting direct <video>/<source>
-    or HLS (.m3u8) / MP4 streams without spawning any headless browser.
+    Standard pure-HTTP inspection for pages hosting HTML5 <video>/<source>,
+    HLS (.m3u8) / DASH (.mpd) manifests, or standard embedded player iframes.
+    Returns an ordered list of (candidate_media_url, referer_url) pairs.
+    Strictly uses standard HTTP requests without headless browsers or DRM/anti-bot bypass.
     """
-    if any(ext in page_url.lower() for ext in (".mp4", ".m3u8", ".mkv", ".webm", ".mp3", ".flac", ".wav")):
-        return page_url
+    low_url = page_url.lower().split("?")[0]
+    if low_url.endswith((".mp4", ".m3u8", ".mpd", ".mkv", ".webm", ".mp3", ".flac", ".wav")):
+        return [(page_url, page_url)]
 
     ctx = _build_ssl_context()
-    try:
-        req = urllib.request.Request(
-            page_url,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            },
-        )
+    candidates: List[Tuple[str, str]] = []
+
+    def _fetch_html(target_url: str, referer: str = "") -> Tuple[str, str, str]:
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
+        if referer:
+            headers["Referer"] = referer
+        req = urllib.request.Request(target_url, headers=headers)
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             ctype = resp.headers.get("Content-Type", "").lower()
-            if any(media_ct in ctype for media_ct in ("video/", "audio/", "mpegurl")):
-                return resp.geturl()
-            body = resp.read(512_000).decode("utf-8", errors="replace")
+            final_u = resp.geturl()
+            if any(mct in ctype for mct in ("video/", "audio/", "mpegurl", "dash+xml")):
+                return final_u, ctype, ""
+            body = resp.read(768_000).decode("utf-8", errors="replace")
+            return final_u, ctype, body
 
-        body_unescaped = html.unescape(body).replace(r"\/", "/")
+    try:
+        final_page, ctype, body = _fetch_html(page_url)
+        if not body and any(mct in ctype for mct in ("video/", "audio/", "mpegurl", "dash+xml")):
+            return [(final_page, page_url)]
 
-        # Check HTML5 <video> / <source> tags first
-        for pattern in (
-            r'<source[^>]+src=["\']([^"\']+\.(?:mp4|m3u8|webm|ogg)(?:\?[^"\']*)?)["\']',
-            r'<video[^>]+src=["\']([^"\']+\.(?:mp4|m3u8|webm)(?:\?[^"\']*)?)["\']',
-            r'https?://[^\s"\'<>\\]+\.m3u8(?:\?[^\s"\'<>\\]*)?',
-            r'https?://[^\s"\'<>\\]+\.mp4(?:\?[^\s"\'<>\\]*)?',
-        ):
-            for match in re.finditer(pattern, body_unescaped, re.IGNORECASE):
-                candidate = match.group(1) if match.lastindex else match.group(0)
-                low = candidate.lower()
-                if any(ad in low for ad in ("doubleclick", "googleads", "adservice", "analytics")):
+        for stream_url in _extract_streams_from_html(final_page, body):
+            candidates.append((stream_url, final_page))
+
+        # Inspect standard embedded <iframe src="..."> players up to 1 hop
+        for iframe_url in _extract_embed_iframes(final_page, body):
+            try:
+                if_final, if_ctype, if_body = _fetch_html(iframe_url, referer=final_page)
+                if not if_body and any(mct in if_ctype for mct in ("video/", "audio/", "mpegurl", "dash+xml")):
+                    candidates.append((if_final, final_page))
                     continue
-                return urllib.parse.urljoin(page_url, candidate)
+                for nested_stream in _extract_streams_from_html(if_final, if_body):
+                    candidates.append((nested_stream, if_final))
+            except Exception:
+                pass
+            # Also keep the iframe URL itself as a candidate in case yt-dlp supports the embed provider natively
+            candidates.append((iframe_url, final_page))
     except Exception:
         pass
-    return None
+
+    return candidates
+
+
+def discover_direct_media_url(page_url: str) -> Optional[str]:
+    """Return primary discovered direct stream or embed URL from a standard HTML5 page."""
+    cands = discover_media_candidates(page_url)
+    return cands[0][0] if cands else None
 
 
 @dataclasses.dataclass
@@ -458,8 +594,31 @@ def analyze_media_url(url: str, cookies_file: str = "", proxy_url: str = "") -> 
     if proxy_url:
         ydl_opts["proxy"] = proxy_url
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(clean_url, download=False)
+    info = None
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(clean_url, download=False)
+    except Exception as primary_exc:
+        cands = discover_media_candidates(clean_url)
+        for cand_url, ref_url in cands:
+            if cand_url == clean_url:
+                continue
+            try:
+                fallback_opts = dict(ydl_opts)
+                parsed_ref = urllib.parse.urlsplit(ref_url)
+                origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}" if parsed_ref.scheme and parsed_ref.netloc else ""
+                hdrs = {"User-Agent": USER_AGENT, "Referer": ref_url}
+                if origin:
+                    hdrs["Origin"] = origin
+                fallback_opts["http_headers"] = hdrs
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    info = ydl.extract_info(cand_url, download=False)
+                if info:
+                    break
+            except Exception:
+                continue
+        if not info:
+            raise primary_exc
 
     if not info:
         raise RuntimeError("Medya bilgisi alinamadi.")
@@ -578,6 +737,7 @@ class DownloadManager:
         self._lock = threading.Lock()
         self._tasks: Dict[str, DownloadTask] = {}
         self._task_order: List[str] = []
+        self._seq_cancel_events: List[threading.Event] = []
         max_workers = max(1, min(4, int(self.config.get("max_concurrent_downloads", 2))))
         self._executor = concurrent.futures.ThreadPoolExecutor(
             max_workers=max_workers,
@@ -672,9 +832,120 @@ class DownloadManager:
             self._emit_update(task)
 
     def cancel_all(self) -> None:
+        with self._lock:
+            seq_events = list(self._seq_cancel_events)
+        for ev in seq_events:
+            ev.set()
         for task in self.get_all_tasks():
             if task.status in ("queued", "resolving", "downloading", "processing"):
                 self.cancel_task(task.task_id)
+
+    def enqueue_smart_sequence(
+        self,
+        template_url: str,
+        collection_name: str,
+        group_start: int,
+        item_start: int,
+        group_end: int,
+        item_end: int,
+        max_items_per_group: int = 60,
+        max_consecutive_misses: int = 2,
+        quality: str = "best",
+        container: str = "mp4",
+        fetcher_override: Optional[Callable[[DownloadTask], None]] = None,
+    ) -> threading.Event:
+        """
+        Walk a multi-group/season URL template sequentially from (group_start, item_start)
+        to (group_end, item_end). Automatically advances to (curr_group + 1, 1) when
+        max_consecutive_misses unavailable items indicate the current group has ended.
+        Returns a cancel_event that aborts the sequence immediately when set.
+        """
+        seq_cancel = threading.Event()
+        with self._lock:
+            self._seq_cancel_events.append(seq_cancel)
+
+        clean_col = sanitize_filename(collection_name, "Collection")
+        has_group_token = ("{sezon" in template_url) or ("{group" in template_url)
+
+        def _coordinator() -> None:
+            curr_g, curr_i = group_start, item_start
+            misses = 0
+            total_processed = 0
+            self._emit_log(
+                f"[SEQUENCE] Smart series started: {clean_col} "
+                f"(G{group_start:02d}E{item_start:02d} -> G{group_end:02d}E{item_end:02d})"
+            )
+
+            try:
+                while not seq_cancel.is_set() and total_processed < 500:
+                    if curr_g > group_end or (curr_g == group_end and curr_i > item_end):
+                        break
+
+                    url = format_sequence_url(template_url, curr_g, curr_i)
+                    fname = f"{clean_col}_G{curr_g:02d}_E{curr_i:02d}"
+                    sub = os.path.join(clean_col, f"Group_{curr_g:02d}")
+
+                    task = DownloadTask(
+                        url=url,
+                        title=fname,
+                        mode="video",
+                        quality=quality,
+                        container=container,
+                        subfolder=sub,
+                        custom_filename=fname,
+                        sponsorblock=bool(self.config.get("sponsorblock", False)),
+                    )
+                    with self._lock:
+                        self._tasks[task.task_id] = task
+                        self._task_order.append(task.task_id)
+                    self._emit_update(task)
+
+                    if seq_cancel.is_set():
+                        task.status = "cancelled"
+                        self._emit_update(task)
+                        break
+
+                    if fetcher_override is not None:
+                        fetcher_override(task)
+                    else:
+                        self._execute_task(task)
+
+                    total_processed += 1
+
+                    if task.status == "cancelled" or seq_cancel.is_set():
+                        break
+
+                    if task.status == "completed":
+                        misses = 0
+                    else:
+                        misses += 1
+
+                    if curr_g == group_end and curr_i >= item_end:
+                        break
+
+                    # Advance to next group/season when consecutive misses hit threshold or cap reached
+                    if (misses >= max_consecutive_misses or curr_i >= max_items_per_group):
+                        if has_group_token and curr_g < group_end:
+                            self._emit_log(
+                                f"[SEQUENCE] Advancing from Group {curr_g} to Group {curr_g + 1}, Item 1."
+                            )
+                            curr_g += 1
+                            curr_i = 1
+                            misses = 0
+                            continue
+                        elif misses >= max_consecutive_misses:
+                            self._emit_log("[SEQUENCE] End of available items reached.")
+                            break
+
+                    curr_i += 1
+            finally:
+                with self._lock:
+                    if seq_cancel in self._seq_cancel_events:
+                        self._seq_cancel_events.remove(seq_cancel)
+                self._emit_log(f"[SEQUENCE] Smart series finished: {clean_col}")
+
+        threading.Thread(target=_coordinator, name="StreamVaultSmartSeq", daemon=True).start()
+        return seq_cancel
 
     def retry_task(self, task_id: str) -> None:
         task = self.get_task(task_id)
@@ -919,6 +1190,9 @@ class DownloadManager:
 
         if task.referer_url:
             ydl_opts["http_headers"]["Referer"] = task.referer_url
+            parsed_ref = urllib.parse.urlsplit(task.referer_url)
+            if parsed_ref.scheme and parsed_ref.netloc:
+                ydl_opts["http_headers"]["Origin"] = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
 
         if ffmpeg_exe:
             ydl_opts["ffmpeg_location"] = ffmpeg_exe
@@ -1121,17 +1395,32 @@ class DownloadManager:
             except Exception as primary_err:
                 if task.cancel_event.is_set():
                     raise DownloadCancelledError("Cancelled by user.")
-                direct_stream = None
+                cands: List[Tuple[str, str]] = []
                 if task.url.startswith(("http://", "https://")) and not any(
                     host in task.url.lower()
                     for host in ("youtube.com", "youtu.be", "spotify.com")
                 ):
-                    direct_stream = discover_direct_media_url(task.url)
+                    cands = discover_media_candidates(task.url)
 
-                if direct_stream and direct_stream != task.url:
-                    self._emit_log(f"[STREAM] Direct media stream discovered: {direct_stream}")
-                    task.referer_url = task.url
-                    final_path = self._run_single_download(task, direct_stream, target_dir, ffmpeg_exe)
+                recovered_path: Optional[str] = None
+                for cand_url, ref_url in cands:
+                    if cand_url == task.url:
+                        continue
+                    if task.cancel_event.is_set():
+                        raise DownloadCancelledError("Cancelled by user.")
+                    try:
+                        self._emit_log(f"[STREAM] Testing discovered stream: {cand_url}")
+                        task.referer_url = ref_url
+                        recovered_path = self._run_single_download(task, cand_url, target_dir, ffmpeg_exe)
+                        if recovered_path:
+                            break
+                    except DownloadCancelledError:
+                        raise
+                    except Exception:
+                        continue
+
+                if recovered_path:
+                    final_path = recovered_path
                 else:
                     raise primary_err
 

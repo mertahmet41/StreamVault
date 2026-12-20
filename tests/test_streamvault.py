@@ -32,9 +32,12 @@ from streamvault.converter import LocalMediaConverter
 from streamvault.core import (
     DownloadManager,
     DownloadTask,
+    _extract_embed_iframes,
+    _extract_streams_from_html,
     expand_url_sequence,
     format_bytes,
     format_duration,
+    format_sequence_url,
     parse_sequence_template,
     sanitize_filename,
     validate_timestamp,
@@ -83,7 +86,7 @@ class TestStreamVaultV8Suite(unittest.TestCase):
 
     def test_wumpus_author_attribution(self) -> None:
         self.assertEqual(APP_AUTHOR, "Wumpus")
-        self.assertEqual(APP_VERSION, "8.0.0")
+        self.assertEqual(APP_VERSION, "8.1.0")
 
         license_text = (PROJECT_ROOT / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("Copyright (c) 2026 Wumpus", license_text)
@@ -182,6 +185,101 @@ class TestStreamVaultV8Suite(unittest.TestCase):
         assert tmpl3 is not None
         expanded3 = expand_url_sequence(tmpl3, 1, 1, 1, 3)
         self.assertEqual(expanded3[2][0], "https://files.example.org/audio/track-03.mp3")
+
+        # Complex multi-segment URL with slug ID and suffixed item token
+        url4 = "https://archive.example.org/series/open-physics-6/sezon-1/bolum-4-hd15/"
+        tmpl4, g4, i4, name4 = parse_sequence_template(url4)
+        self.assertEqual((g4, i4), (1, 4))
+        self.assertEqual(name4, "Open Physics")
+        assert tmpl4 is not None
+        self.assertIn("open-physics-6", tmpl4)
+        self.assertEqual(
+            format_sequence_url(tmpl4, 2, 3),
+            "https://archive.example.org/series/open-physics-6/sezon-2/bolum-3-hd15/",
+        )
+        self.assertEqual(
+            format_sequence_url(tmpl4, 4, 1),
+            "https://archive.example.org/series/open-physics-6/sezon-4/bolum-1-hd15/",
+        )
+
+    def test_smart_multi_group_sequence_auto_advance(self) -> None:
+        import time
+
+        available = {
+            "https://archive.example.org/s/2/e/3",
+            "https://archive.example.org/s/2/e/4",
+            "https://archive.example.org/s/3/e/1",
+            "https://archive.example.org/s/3/e/2",
+            "https://archive.example.org/s/3/e/3",
+            "https://archive.example.org/s/4/e/1",
+            "https://archive.example.org/s/4/e/2",
+        }
+        completed_urls: list[str] = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ConfigManager(data_dir=Path(tmp))
+            mgr = DownloadManager(config=cfg)
+
+            def fake_fetcher(task: DownloadTask) -> None:
+                if task.url in available:
+                    task.status = "completed"
+                    completed_urls.append(task.url)
+                else:
+                    task.status = "error"
+
+            mgr.enqueue_smart_sequence(
+                template_url="https://archive.example.org/s/{sezon}/e/{bolum}",
+                collection_name="OpenSeries",
+                group_start=2,
+                item_start=3,
+                group_end=4,
+                item_end=1,
+                max_consecutive_misses=2,
+                fetcher_override=fake_fetcher,
+            )
+
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                if "https://archive.example.org/s/4/e/1" in completed_urls:
+                    time.sleep(0.05)
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual(
+                completed_urls,
+                [
+                    "https://archive.example.org/s/2/e/3",
+                    "https://archive.example.org/s/2/e/4",
+                    "https://archive.example.org/s/3/e/1",
+                    "https://archive.example.org/s/3/e/2",
+                    "https://archive.example.org/s/3/e/3",
+                    "https://archive.example.org/s/4/e/1",
+                ],
+            )
+
+    def test_generic_html5_hls_and_iframe_discovery(self) -> None:
+        sample_html = """
+        <html>
+          <head>
+            <meta property="og:video" content="https://cdn.example.org/fallback.mp4" />
+          </head>
+          <body>
+            <script>
+              var playerCfg = {"file": "\\/streams\\/lecture01\\/master.m3u8?token=xyz"};
+            </script>
+            <video><source src="/media/local_720p.mp4" type="video/mp4"></video>
+            <iframe src="https://googletagmanager.com/ns.html"></iframe>
+            <iframe data-src="/embed/player-frame.html"></iframe>
+          </body>
+        </html>
+        """
+        streams = _extract_streams_from_html("https://portal.example.org/watch/10", sample_html)
+        self.assertIn("https://portal.example.org/streams/lecture01/master.m3u8?token=xyz", streams)
+        self.assertIn("https://portal.example.org/media/local_720p.mp4", streams)
+        self.assertIn("https://cdn.example.org/fallback.mp4", streams)
+
+        iframes = _extract_embed_iframes("https://portal.example.org/watch/10", sample_html)
+        self.assertEqual(iframes, ["https://portal.example.org/embed/player-frame.html"])
 
     def test_portable_config_history_and_csv_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -319,7 +417,7 @@ class TestStreamVaultV8Suite(unittest.TestCase):
             self.assertTrue(report.is_file())
             data = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(data["author"], "Wumpus")
-            self.assertEqual(data["version"], "8.0.0")
+            self.assertEqual(data["version"], "8.1.0")
             self.assertEqual(len(data["languages_verified"]), 9)
 
 
