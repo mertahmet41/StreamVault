@@ -1,43 +1,44 @@
-# Degisiklik Gunlugu (Changelog)
+# Changelog / Değişiklik Günlüğü
 
-Bu belgede StreamVault projesinin surum gecmisi, mimari degisiklikleri ve hata duzeltmeleri kayit altina alinmistir.
+All notable changes to **StreamVault** (maintained by **Wumpus**) are documented in this file.
+
+---
+
+## [8.0.0] - 2026-12-20
+
+### Multi-Language Localization & Bilingual Documentation
+- Added instant live localization across **9 languages** without requiring an application restart: Turkish (`tr`), English (`en`), German (`de`), Spanish (`es`), French (`fr`), Portuguese (`pt`), Russian (`ru`), Simplified Chinese (`zh`), and Japanese (`ja`).
+- Added quick sidebar language switcher synchronized with Settings.
+- Split documentation into dedicated English ([README.md](../README.md), [docs/USAGE.md](USAGE.md)) and Turkish ([README_TR.md](../README_TR.md), [docs/KULLANIM.md](KULLANIM.md)) editions.
+- Standardized project author and MIT copyright attribution exclusively to **Wumpus**.
+
+### New Studio Features
+- **SponsorBlock Integration:** Automatically strip sponsor, self-promotion, and interaction segments during video downloads using the embedded FFmpeg engine.
+- **Embedded Audio Cover Artwork:** Automatically embed album/thumbnail cover art into MP3, FLAC, and M4A extractions via Mutagen.
+- **Expanded Offline FFmpeg Studio Toolbox:**
+  - Video size compression (`CRF 25 Balanced` and `Compact 720p CRF 28`)
+  - Broadcast EBU R128 loudness normalization (`loudnorm`) for both audio and video files
+  - Audio track removal (`Mute Video`) and animated `GIF` generation
+  - Local start/end timestamp trimming across all offline operations.
+- **Drag & Drop Workflow:** Drop `.txt` link lists, local media files, or web URLs directly onto the application window.
+- **Post-Queue Automation & CSV Export:** Configure automatic actions when active downloads complete (open folder, play chime, or exit application) and export archive history to UTF-8 CSV spreadsheets.
+- **Switchable Dark & Light Studio Themes:** Added live-switchable **Studio Dark** and **Professional Light** Qt 6 stylesheets.
 
 ---
 
 ## [7.0.0] - 2026-12-20
-
-### Mimari Yeniden Yapilandirma ve Marka Donusumu
-- Proje adi ve yazilim mimarisi profesyonel masaustu standartlarina uygun olarak **StreamVault** adini aldi.
-- Eski CustomTkinter arayuzu ve arka planda gizli Chromium tarayicisi baslatan Playwright bagimliligi tamamen kaldirildi.
-- Yerel C++ widget mimarisine dayanan **Qt 6 (PySide6)** masaustu arayuzune gecildi; arka planda hicbir web sunucusu, WebView veya gizli tarayici calismaz.
-- Uygulama genelinde, kaynak kodlarda ve dokumantasyonda sifir-emoji politikasi uygulandi; tum arayuz simgeleri `QPainter` ile cizilen yuksek DPI uyumlu vektor grafiklerle yenilendi.
-
-### Kalici Olarak Giderilen Hatalar
-- **Eksik FFmpeg Kaynakli MP3 ve Yuksek Cozunurluk Hatalari:** Onceki tasinabilir surumlerde sistemde harici FFmpeg kurulu olmadiginda yasanan 1080p/4K birlestirme ve MP3 donusturme hatalari, statik FFmpeg motorunun dogrudan `StreamVault.exe` icine gomulmesiyle cozuldu.
-- **Playwright Tarayici Cokmeleri:** Tasinabilir ortamda Chromium bulunamadigi icin olusan baslatma ve tarama hatalari, tarayicisiz dogrudan HTTP/akilli akis cozumleyiciye gecilerek tamamen ortadan kaldirildi.
-- **YouTube Imza Cozucu ve Istemci Uyumsuzluklari:** Eskiyen sabit `player_client` zorlamalari kaldirildi; yerlesik `yt-dlp-ejs` ve hafif `QuickJS` imza cozucu motoru entegre edilerek tum cozunurluklerin eksiksiz listelenmesi saglandi.
-- **Bozuk Bagimlilik Bildirimi:** PyPI uzerinde mevcut olmayan paket surum tanimi (`customtkinter>=6.0.0`) duzeltilerek temiz ve dogrulanabilir `requirements.txt` yapisina gecildi.
-- **Calismayan Ayar Anahtarlari ve Iptal Sorunlari:** Onceki surumde arayuzde yer alip diske kaydedilmeyen alt klasorleme ayari, eszamanli indirme sayisi, hiz siniri ve `cookies.txt` ayarlari tam islevsel hale getirildi. Aktif indirme ve FFmpeg alt sureclerini aninda sonlandiran gercek zamanli iptal mekanizmasi eklendi.
-- **Penceresiz EXE Standart Akis Cokmesi:** `--windowed` derlemelerde `sys.stdout` nesnesinin `None` olmasindan kaynaklanan beklenmedik cokmeler korumali akis yonlendirmesiyle giderildi.
-
-### Yeni Ozellikler
-- **Medya Analiz Studyosu:** Indirme oncesi baslik, kanal, sure, mevcut cozunurlukler ve onizleme gorseli sorgulama.
-- **Zaman Araligi (Kesit) Indirme:** Baslangic ve bitis zaman damgasi belirterek yalnizca istenen video/ses kesitini indirme.
-- **Cevrimdisi Yerel Medya Donusturucu:** Internet baglantisi olmadan yerel video ve ses dosyalarini MP4, MKV, MP3, FLAC, WAV, M4A ve OPUS formatlarina donusturme.
-- **Coklu Spotify Koleksiyon Cozumleme:** Tekil parcalarin yani sira Spotify album ve calma listelerindeki parcalari sanatci-baslik eslesmesiyle ayri gorevler halinde kuyruga aktarma.
-- **Gercek Tasinabilir (Portable) Depolama:** Tum ayar ve gecmis verilerini calistirilabilir dosyanin yanindaki `StreamVault_Data/` dizininde saklama.
-- **MIT Lisansi ve Otomatik Test Paketi:** Resmi `LICENSE` dosyasi ve sifir-emoji / tarayicisiz mimari denetimi iceren birim test paketi eklendi.
-
----
+- Rebranded project to **StreamVault** and migrated to a native **Qt 6 (PySide6 C++ Widgets)** desktop architecture with zero background web views or headless browsers.
+- Bundled static FFmpeg and QuickJS signature solver inside a single portable `StreamVault.exe`.
+- Enforced strict zero-emoji compliance across UI, source code, and documentation.
 
 ## [6.0.1] - 2026-10-15
-- URL ayristirici duzeltmeleri ve tek dosya tasinabilir prototip iyilestirmeleri.
+- URL parser hotfixes and portable prototype adjustments.
 
 ## [6.0.0] - 2026-10-14
-- Ilk masaustu grafik arayuz gecisi ve arka plan is parcacigi destegi.
+- Initial desktop GUI prototype.
 
 ## [5.0.0] - 2026-10-14
-- Dosya adi temizleme, ilerleme kancasi ve karakter kodlama duzeltmeleri.
+- Core filename sanitization and progress hook fixes.
 
 ## [4.5.0] - 2026-05-31
-- Ilk komut satiri tabanli surum.
+- Initial command-line release.

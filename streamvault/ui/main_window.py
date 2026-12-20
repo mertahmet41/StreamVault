@@ -1,7 +1,9 @@
 """
-Main Qt6 Desktop Application Window for StreamVault.
-Implements a native studio interface with multi-threaded download management,
-metadata analysis, batch/sequence processing, and offline FFmpeg conversion.
+Main Qt6 Desktop Application Window for StreamVault v8.0.
+Features 9-language live localization, Dark/Light studio themes, SponsorBlock,
+cover art embedding, drag-and-drop media/URL handling, post-queue automation,
+CSV archive export, and an offline FFmpeg media engineering toolbox.
+Copyright (c) 2026 Wumpus
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 import yt_dlp
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QClipboard, QColor, QFont, QPixmap
+from PySide6.QtGui import QClipboard, QColor, QDragEnterEvent, QDropEvent, QFont, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -44,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from streamvault import APP_NAME, APP_TITLE, APP_VERSION
+from streamvault import APP_AUTHOR, APP_NAME, APP_TITLE, APP_VERSION
 from streamvault.config import ConfigManager
 from streamvault.converter import SUPPORTED_CONVERSIONS, LocalMediaConverter
 from streamvault.core import (
@@ -58,23 +60,22 @@ from streamvault.core import (
     validate_timestamp,
 )
 from streamvault.ffmpeg_manager import get_ffmpeg_diagnostics
+from streamvault.i18n import SUPPORTED_LANGUAGES, Translator
 from streamvault.ui.icons import create_app_icon, make_vector_icon, render_brand_pixmap
-from streamvault.ui.theme import STUDIO_DARK_QSS
+from streamvault.ui.theme import get_theme_stylesheet
 
-QUALITY_MAP = {
-    "En Iyi Kalite (Otomatik)": "best",
-    "2160p (4K Ultra HD)": "2160",
-    "1440p (2K QHD)": "1440",
-    "1080p (Full HD)": "1080",
-    "720p (HD)": "720",
-    "480p (SD)": "480",
-    "360p (Dusuk Boyut)": "360",
-}
+QUALITY_CODES = ["best", "2160", "1440", "1080", "720", "480", "360"]
+QUALITY_I18N_KEYS = ["q_best", "q_2160", "q_1440", "q_1080", "q_720", "q_480", "q_360"]
 
-FILENAME_TEMPLATE_MAP = {
-    "Sadece Medya Basligi": "title",
-    "Kanal Adi - Medya Basligi": "uploader_title",
-    "Yukleme Tarihi - Medya Basligi": "date_title",
+TEMPLATE_CODES = ["title", "uploader_title", "date_title"]
+TEMPLATE_I18N_KEYS = ["tmpl_title", "tmpl_uploader", "tmpl_date"]
+
+POST_ACTION_CODES = ["none", "open_dir", "beep", "exit"]
+POST_ACTION_I18N_KEYS = ["post_none", "post_open_dir", "post_beep", "post_exit"]
+
+LOCAL_MEDIA_EXTS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".ts",
+    ".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus",
 }
 
 
@@ -99,7 +100,7 @@ def open_path_in_os(target_path: str, reveal_in_folder: bool = False) -> None:
 
 
 class MainWindow(QMainWindow):
-    """StreamVault primary studio window."""
+    """StreamVault primary native studio window."""
 
     sig_task_updated = Signal(object)
     sig_log_message = Signal(str)
@@ -112,17 +113,22 @@ class MainWindow(QMainWindow):
     def __init__(self, config: Optional[ConfigManager] = None) -> None:
         super().__init__()
         self.config = config or ConfigManager()
+        self.i18n = Translator(str(self.config.get("language", "tr")))
         self.converter = LocalMediaConverter()
+
         self._last_converted_file: str = ""
         self._last_clipboard_seen: str = ""
         self._sequence_preview_items: List[Tuple[str, int, int]] = []
         self._row_by_task_id: Dict[str, int] = {}
+        self._had_active_downloads: bool = False
+        self._updating_lang_combos: bool = False
 
-        self.setWindowTitle(f"{APP_TITLE} v{APP_VERSION} (Portable)")
+        self.setWindowTitle(f"{APP_TITLE} v{APP_VERSION} - {APP_AUTHOR}")
         self.setWindowIcon(create_app_icon())
-        self.resize(1120, 760)
-        self.setMinimumSize(960, 660)
-        self.setStyleSheet(STUDIO_DARK_QSS)
+        self.resize(1160, 780)
+        self.setMinimumSize(980, 680)
+        self.setAcceptDrops(True)
+        self.setStyleSheet(get_theme_stylesheet(str(self.config.get("theme", "dark"))))
 
         self.download_manager = DownloadManager(
             config=self.config,
@@ -132,10 +138,16 @@ class MainWindow(QMainWindow):
 
         self._connect_signals()
         self._build_layout()
+        self.retranslate_ui()
         self.refresh_history_table()
         self.refresh_diagnostics()
         self._setup_clipboard_watcher()
-        self.append_log(f"[SISTEM] {APP_NAME} v{APP_VERSION} hazir. Veri dizini: {self.config.data_dir}")
+        self.append_log(
+            f"[SYSTEM] {APP_NAME} v{APP_VERSION} ({APP_AUTHOR}) ready. Data dir: {self.config.data_dir}"
+        )
+
+    def t(self, key: str, **kwargs: object) -> str:
+        return self.i18n.t(key, **kwargs)
 
     def _connect_signals(self) -> None:
         self.sig_task_updated.connect(self._on_task_updated_ui)
@@ -145,6 +157,54 @@ class MainWindow(QMainWindow):
         self.sig_conv_progress.connect(self._on_conv_progress_ui)
         self.sig_conv_finished.connect(self._on_conv_finished_ui)
         self.sig_conv_failed.connect(self._on_conv_failed_ui)
+
+    # ------------------------------------------------------------------
+    # Drag & Drop Support
+    # ------------------------------------------------------------------
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        mime = event.mimeData()
+        if mime.hasUrls() or mime.hasText():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        mime = event.mimeData()
+        if mime.hasUrls():
+            for qurl in mime.urls():
+                if qurl.isLocalFile():
+                    local_p = Path(qurl.toLocalFile())
+                    if local_p.suffix.lower() == ".txt" and local_p.is_file():
+                        content = local_p.read_text(encoding="utf-8", errors="replace").strip()
+                        if content:
+                            cur = self.txt_batch_urls.toPlainText().strip()
+                            self.txt_batch_urls.setPlainText(f"{cur}\n{content}".strip() if cur else content)
+                            self.nav_buttons[1].click()
+                            self.batch_tabs.setCurrentIndex(0)
+                            return
+                    elif local_p.suffix.lower() in LOCAL_MEDIA_EXTS and local_p.is_file():
+                        self.input_local_file.setText(str(local_p))
+                        self.nav_buttons[2].click()
+                        return
+                else:
+                    url_str = qurl.toString().strip()
+                    if url_str.startswith(("http://", "https://")):
+                        self.input_single_url.setText(url_str)
+                        self.nav_buttons[0].click()
+                        return
+
+        if mime.hasText():
+            raw = mime.text().strip()
+            lines = [ln.strip() for ln in raw.splitlines() if ln.strip().startswith(("http://", "https://"))]
+            if len(lines) > 1:
+                cur = self.txt_batch_urls.toPlainText().strip()
+                joined = "\n".join(lines)
+                self.txt_batch_urls.setPlainText(f"{cur}\n{joined}".strip() if cur else joined)
+                self.nav_buttons[1].click()
+            elif len(lines) == 1:
+                self.input_single_url.setText(lines[0])
+                self.nav_buttons[0].click()
 
     def _setup_clipboard_watcher(self) -> None:
         clipboard = QApplication.clipboard()
@@ -164,7 +224,34 @@ class MainWindow(QMainWindow):
             self._last_clipboard_seen = text
             if not self.input_single_url.text().strip():
                 self.input_single_url.setText(text)
-                self.lbl_global_status.setText("Panodan medya baglantisi algilandi ve giris alanina yerlestirildi.")
+
+    # ------------------------------------------------------------------
+    # Live Language & Theme Switching
+    # ------------------------------------------------------------------
+
+    def apply_language(self, lang_code: str) -> None:
+        if lang_code not in SUPPORTED_LANGUAGES:
+            return
+        self.i18n.set_language(lang_code)
+        self.config.save_settings({"language": lang_code})
+
+        self._updating_lang_combos = True
+        try:
+            lang_keys = list(SUPPORTED_LANGUAGES.keys())
+            idx = lang_keys.index(lang_code)
+            self.combo_sidebar_lang.setCurrentIndex(idx)
+            self.combo_cfg_lang.setCurrentIndex(idx)
+        finally:
+            self._updating_lang_combos = False
+
+        self.retranslate_ui()
+        self.refresh_diagnostics()
+
+    def apply_theme(self, theme_code: str) -> None:
+        clean = "light" if theme_code == "light" else "dark"
+        self.config.save_settings({"theme": clean})
+        self.setStyleSheet(get_theme_stylesheet(clean))
+        self._switch_page(self.pages.currentIndex())
 
     # ------------------------------------------------------------------
     # Layout Construction
@@ -208,13 +295,12 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(232)
+        sidebar.setFixedWidth(240)
 
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(14, 18, 14, 16)
         layout.setSpacing(8)
 
-        # Brand Header
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
         logo_lbl = QLabel()
@@ -226,7 +312,7 @@ class MainWindow(QMainWindow):
         title_col.setSpacing(1)
         lbl_title = QLabel("STREAMVAULT")
         lbl_title.setObjectName("BrandTitle")
-        lbl_sub = QLabel(f"MEDIA STUDIO v{APP_VERSION}")
+        lbl_sub = QLabel(f"STUDIO v{APP_VERSION} | {APP_AUTHOR.upper()}")
         lbl_sub.setObjectName("BrandSubtitle")
         title_col.addWidget(lbl_title)
         title_col.addWidget(lbl_sub)
@@ -235,56 +321,68 @@ class MainWindow(QMainWindow):
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: #1E293B; background-color: #1E293B; max-height: 1px; margin: 8px 0;")
+        sep.setStyleSheet("color: #1E293B; background-color: #1E293B; max-height: 1px; margin: 6px 0;")
         layout.addWidget(sep)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
 
-        nav_specs = [
-            ("Medya Indir", "download", 0),
-            ("Toplu ve Sirali", "batch", 1),
-            ("Ses ve Donusturucu", "audio", 2),
-            ("Kuyruk ve Gecmis", "queue", 3),
-            ("Ayarlar ve Sistem", "settings", 4),
-        ]
-
+        self._nav_icons = ["download", "batch", "audio", "queue", "settings"]
         self.nav_buttons: List[QPushButton] = []
-        for label, icon_name, page_idx in nav_specs:
-            btn = QPushButton(f"  {label}")
+        for idx, icon_name in enumerate(self._nav_icons):
+            btn = QPushButton("")
             btn.setProperty("navButton", True)
             btn.setCheckable(True)
             btn.setIcon(make_vector_icon(icon_name, "#94A3B8", 18))
             btn.setIconSize(QSize(18, 18))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.nav_group.addButton(btn, page_idx)
+            self.nav_group.addButton(btn, idx)
             self.nav_buttons.append(btn)
             layout.addWidget(btn)
 
         self.nav_buttons[0].setChecked(True)
-        self.nav_buttons[0].setIcon(make_vector_icon("download", "#38BDF8", 18))
+        self.nav_buttons[0].setIcon(make_vector_icon("download", "#0284C7", 18))
         self.nav_group.idClicked.connect(self._switch_page)
 
         layout.addStretch(1)
 
-        self.lbl_active_badge = QLabel("Aktif Indirme: 0")
+        # Quick Sidebar Language Switcher
+        self.combo_sidebar_lang = QComboBox()
+        for code, display in SUPPORTED_LANGUAGES.items():
+            self.combo_sidebar_lang.addItem(f"{code.upper()} - {display}", code)
+        cur_lang = str(self.config.get("language", "tr"))
+        if cur_lang in SUPPORTED_LANGUAGES:
+            self.combo_sidebar_lang.setCurrentIndex(list(SUPPORTED_LANGUAGES.keys()).index(cur_lang))
+        self.combo_sidebar_lang.currentIndexChanged.connect(self._on_sidebar_lang_changed)
+        layout.addWidget(self.combo_sidebar_lang)
+
+        self.lbl_active_badge = QLabel("")
         self.lbl_active_badge.setObjectName("BadgePill")
         self.lbl_active_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_active_badge)
 
-        btn_open_dl = QPushButton("  Indirilenler Klasoru")
-        btn_open_dl.setIcon(make_vector_icon("folder", "#CBD5E1", 17))
-        btn_open_dl.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_open_dl.clicked.connect(self.open_downloads_folder)
-        layout.addWidget(btn_open_dl)
+        self.btn_open_dl_sidebar = QPushButton("")
+        self.btn_open_dl_sidebar.setIcon(make_vector_icon("folder", "#64748B", 17))
+        self.btn_open_dl_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_dl_sidebar.clicked.connect(self.open_downloads_folder)
+        layout.addWidget(self.btn_open_dl_sidebar)
 
         return sidebar
 
+    def _on_sidebar_lang_changed(self, idx: int) -> None:
+        if self._updating_lang_combos or idx < 0:
+            return
+        code = self.combo_sidebar_lang.itemData(idx)
+        if code:
+            self.apply_language(str(code))
+
     def _switch_page(self, index: int) -> None:
-        icon_names = ["download", "batch", "audio", "queue", "settings"]
+        is_light = self.config.get("theme") == "light"
+        inactive_col = "#475569" if is_light else "#94A3B8"
+        active_col = "#0284C7" if is_light else "#38BDF8"
         for idx, btn in enumerate(self.nav_buttons):
-            col = "#38BDF8" if idx == index else "#94A3B8"
-            btn.setIcon(make_vector_icon(icon_names[idx], col, 18))
+            col = active_col if idx == index else inactive_col
+            btn.setIcon(make_vector_icon(self._nav_icons[idx], col, 18))
         self.pages.setCurrentIndex(index)
         if index == 3:
             self.refresh_history_table()
@@ -301,7 +399,7 @@ class MainWindow(QMainWindow):
         bar_row = QHBoxLayout()
         bar_row.setSpacing(12)
 
-        self.lbl_global_status = QLabel("Hazir. Indirmek veya donusturmek istediginiz medyayi secin.")
+        self.lbl_global_status = QLabel("")
         self.lbl_global_status.setProperty("muted", True)
         bar_row.addWidget(self.lbl_global_status, 1)
 
@@ -312,13 +410,13 @@ class MainWindow(QMainWindow):
         self.global_progress.setValue(0)
         bar_row.addWidget(self.global_progress)
 
-        self.btn_toggle_console = QPushButton("  Teknik Gunluk")
-        self.btn_toggle_console.setIcon(make_vector_icon("terminal", "#CBD5E1", 16))
+        self.btn_toggle_console = QPushButton("")
+        self.btn_toggle_console.setIcon(make_vector_icon("terminal", "#64748B", 16))
         self.btn_toggle_console.setCheckable(True)
-        self.btn_toggle_console.clicked.connect(self._toggle_console)
+        self.btn_toggle_console.clicked.connect(lambda checked: self.console_container.setVisible(checked))
         bar_row.addWidget(self.btn_toggle_console)
 
-        self.btn_stop_all_footer = QPushButton("  Tumunu Durdur")
+        self.btn_stop_all_footer = QPushButton("")
         self.btn_stop_all_footer.setProperty("btnRole", "danger")
         self.btn_stop_all_footer.setIcon(make_vector_icon("stop", "#FFFFFF", 15))
         self.btn_stop_all_footer.clicked.connect(self.download_manager.cancel_all)
@@ -339,21 +437,18 @@ class MainWindow(QMainWindow):
 
         console_btns = QHBoxLayout()
         console_btns.addStretch(1)
-        btn_copy_log = QPushButton("Gunlugu Kopyala")
-        btn_copy_log.clicked.connect(lambda: QApplication.clipboard().setText(self.txt_console.toPlainText()))
-        btn_clear_log = QPushButton("Gunlugu Temizle")
-        btn_clear_log.clicked.connect(self.txt_console.clear)
-        console_btns.addWidget(btn_copy_log)
-        console_btns.addWidget(btn_clear_log)
+        self.btn_copy_log = QPushButton("")
+        self.btn_copy_log.clicked.connect(lambda: QApplication.clipboard().setText(self.txt_console.toPlainText()))
+        self.btn_clear_log = QPushButton("")
+        self.btn_clear_log.clicked.connect(self.txt_console.clear)
+        console_btns.addWidget(self.btn_copy_log)
+        console_btns.addWidget(self.btn_clear_log)
         console_layout.addLayout(console_btns)
 
         self.console_container.setVisible(False)
         vbox.addWidget(self.console_container)
 
         return panel
-
-    def _toggle_console(self, checked: bool) -> None:
-        self.console_container.setVisible(checked)
 
     # ------------------------------------------------------------------
     # Page 1: Single / Playlist Media Download & Analyzer
@@ -362,62 +457,56 @@ class MainWindow(QMainWindow):
     def _build_single_download_page(self) -> QWidget:
         page = QWidget()
         vbox = QVBoxLayout(page)
-        vbox.setContentsMargins(24, 20, 24, 16)
-        vbox.setSpacing(14)
+        vbox.setContentsMargins(24, 18, 24, 14)
+        vbox.setSpacing(12)
 
-        hdr = QLabel("Medya Indirme Studyosu")
-        hdr.setProperty("sectionTitle", True)
-        desc = QLabel(
-            "Tekil video, ses akisi veya oynatma listesi baglantisini analiz edin, "
-            "cozunurluk ve kapsayici formatini secerek indirme kuyruguna ekleyin."
-        )
-        desc.setProperty("sectionDesc", True)
-        desc.setWordWrap(True)
-        vbox.addWidget(hdr)
-        vbox.addWidget(desc)
+        self.lbl_p1_title = QLabel("")
+        self.lbl_p1_title.setProperty("sectionTitle", True)
+        self.lbl_p1_desc = QLabel("")
+        self.lbl_p1_desc.setProperty("sectionDesc", True)
+        self.lbl_p1_desc.setWordWrap(True)
+        vbox.addWidget(self.lbl_p1_title)
+        vbox.addWidget(self.lbl_p1_desc)
 
-        # URL Card
         url_card = QFrame()
         url_card.setProperty("card", True)
         url_layout = QVBoxLayout(url_card)
-        url_layout.setContentsMargins(16, 14, 16, 14)
-        url_layout.setSpacing(10)
+        url_layout.setContentsMargins(16, 12, 16, 12)
+        url_layout.setSpacing(8)
 
-        lbl_url = QLabel("Kaynak Baglantisi (URL)")
-        lbl_url.setProperty("cardHeader", True)
-        url_layout.addWidget(lbl_url)
+        self.lbl_source_url = QLabel("")
+        self.lbl_source_url.setProperty("cardHeader", True)
+        url_layout.addWidget(self.lbl_source_url)
 
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
         self.input_single_url = QLineEdit()
-        self.input_single_url.setPlaceholderText("https://www.youtube.com/watch?v=... veya dogrudan medya akis baglantisi")
         self.input_single_url.setMinimumHeight(36)
         self.input_single_url.returnPressed.connect(self.start_url_analysis)
         url_row.addWidget(self.input_single_url, 1)
 
-        btn_paste = QPushButton("Yapistir")
-        btn_paste.setMinimumHeight(36)
-        btn_paste.clicked.connect(self._paste_to_single_url)
-        url_row.addWidget(btn_paste)
+        self.btn_paste_single = QPushButton("")
+        self.btn_paste_single.setMinimumHeight(36)
+        self.btn_paste_single.clicked.connect(self._paste_to_single_url)
+        url_row.addWidget(self.btn_paste_single)
 
-        self.btn_analyze = QPushButton("  Analiz Et")
+        self.btn_analyze = QPushButton("")
         self.btn_analyze.setMinimumHeight(36)
-        self.btn_analyze.setIcon(make_vector_icon("search", "#E2E8F0", 16))
+        self.btn_analyze.setIcon(make_vector_icon("search", "#64748B", 16))
         self.btn_analyze.clicked.connect(self.start_url_analysis)
         url_row.addWidget(self.btn_analyze)
 
         url_layout.addLayout(url_row)
         vbox.addWidget(url_card)
 
-        # Metadata Preview Card
         self.preview_card = QFrame()
         self.preview_card.setObjectName("PreviewCard")
         prev_hbox = QHBoxLayout(self.preview_card)
-        prev_hbox.setContentsMargins(14, 12, 14, 12)
+        prev_hbox.setContentsMargins(14, 10, 14, 10)
         prev_hbox.setSpacing(14)
 
-        self.lbl_thumb = QLabel("ONIZLEME YOK")
-        self.lbl_thumb.setFixedSize(192, 108)
+        self.lbl_thumb = QLabel("")
+        self.lbl_thumb.setFixedSize(188, 106)
         self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_thumb.setStyleSheet(
             "background-color: #0B0F17; border: 1px solid #1E293B; border-radius: 6px; color: #64748B; font-size: 11px; font-weight: 700;"
@@ -426,16 +515,16 @@ class MainWindow(QMainWindow):
 
         meta_col = QVBoxLayout()
         meta_col.setSpacing(4)
-        self.lbl_meta_title = QLabel("Henuz medya analiz edilmedi")
-        self.lbl_meta_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #F8FAFC;")
+        self.lbl_meta_title = QLabel("")
+        self.lbl_meta_title.setStyleSheet("font-size: 14px; font-weight: 700;")
         self.lbl_meta_title.setWordWrap(True)
 
-        self.lbl_meta_sub = QLabel("Baglantiyi analiz etmeden dogrudan kuyruga da ekleyebilirsiniz.")
+        self.lbl_meta_sub = QLabel("")
         self.lbl_meta_sub.setProperty("muted", True)
         self.lbl_meta_sub.setWordWrap(True)
 
-        self.lbl_meta_formats = QLabel("Kaynak: --  |  Sure: --:--  |  Mevcut Cozunurlukler: --")
-        self.lbl_meta_formats.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 600;")
+        self.lbl_meta_formats = QLabel("")
+        self.lbl_meta_formats.setStyleSheet("color: #0284C7; font-size: 12px; font-weight: 600;")
 
         meta_col.addWidget(self.lbl_meta_title)
         meta_col.addWidget(self.lbl_meta_sub)
@@ -444,58 +533,69 @@ class MainWindow(QMainWindow):
         prev_hbox.addLayout(meta_col, 1)
         vbox.addWidget(self.preview_card)
 
-        # Format & Options Card
         opts_card = QFrame()
         opts_card.setProperty("card", True)
         opts_grid = QGridLayout(opts_card)
-        opts_grid.setContentsMargins(16, 14, 16, 14)
+        opts_grid.setContentsMargins(16, 12, 16, 12)
         opts_grid.setHorizontalSpacing(14)
-        opts_grid.setVerticalSpacing(10)
+        opts_grid.setVerticalSpacing(9)
 
-        opts_grid.addWidget(QLabel("Indirme Modu:"), 0, 0)
+        self.lbl_mode = QLabel("")
+        opts_grid.addWidget(self.lbl_mode, 0, 0)
         self.combo_single_mode = QComboBox()
-        self.combo_single_mode.addItems(["Video + Ses", "Sadece Ses (Ses Ayristirma)"])
+        self.combo_single_mode.addItems(["", ""])
         self.combo_single_mode.currentIndexChanged.connect(self._on_single_mode_changed)
         opts_grid.addWidget(self.combo_single_mode, 0, 1)
 
-        opts_grid.addWidget(QLabel("Video Cozunurlugu:"), 0, 2)
+        self.lbl_quality = QLabel("")
+        opts_grid.addWidget(self.lbl_quality, 0, 2)
         self.combo_single_quality = QComboBox()
-        self.combo_single_quality.addItems(list(QUALITY_MAP.keys()))
+        for _ in QUALITY_CODES:
+            self.combo_single_quality.addItem("")
         opts_grid.addWidget(self.combo_single_quality, 0, 3)
 
-        opts_grid.addWidget(QLabel("Kapsayici / Codec:"), 1, 0)
+        self.lbl_container = QLabel("")
+        opts_grid.addWidget(self.lbl_container, 1, 0)
         self.combo_single_container = QComboBox()
         self.combo_single_container.addItems(["MP4", "MKV", "WEBM"])
         opts_grid.addWidget(self.combo_single_container, 1, 1)
 
-        opts_grid.addWidget(QLabel("Ozel Dosya Adi (Opsiyonel):"), 1, 2)
+        self.lbl_custom_name = QLabel("")
+        opts_grid.addWidget(self.lbl_custom_name, 1, 2)
         self.input_single_filename = QLineEdit()
-        self.input_single_filename.setPlaceholderText("Bos birakilirsa orijinal medya basligi kullanilir")
         opts_grid.addWidget(self.input_single_filename, 1, 3)
 
-        opts_grid.addWidget(QLabel("Kesit Baslangic (Opsiyonel):"), 2, 0)
+        self.lbl_clip_start = QLabel("")
+        opts_grid.addWidget(self.lbl_clip_start, 2, 0)
         self.input_clip_start = QLineEdit()
         self.input_clip_start.setPlaceholderText("00:00:00")
         opts_grid.addWidget(self.input_clip_start, 2, 1)
 
-        opts_grid.addWidget(QLabel("Kesit Bitis (Opsiyonel):"), 2, 2)
+        self.lbl_clip_end = QLabel("")
+        opts_grid.addWidget(self.lbl_clip_end, 2, 2)
         self.input_clip_end = QLineEdit()
         self.input_clip_end.setPlaceholderText("00:02:30")
         opts_grid.addWidget(self.input_clip_end, 2, 3)
 
-        checks_row = QHBoxLayout()
-        self.chk_single_playlist = QCheckBox("Oynatma listesi baglantisi ise tum listeyi indir")
-        self.chk_single_subs = QCheckBox("Mevcut altyazilari indir (TR / EN)")
-        checks_row.addWidget(self.chk_single_playlist)
-        checks_row.addWidget(self.chk_single_subs)
-        checks_row.addStretch(1)
-        opts_grid.addLayout(checks_row, 3, 0, 1, 4)
+        checks_grid = QGridLayout()
+        self.chk_single_playlist = QCheckBox("")
+        self.chk_single_subs = QCheckBox("")
+        self.chk_single_sponsorblock = QCheckBox("")
+        self.chk_single_sponsorblock.setChecked(bool(self.config.get("sponsorblock", False)))
+        self.chk_single_thumb = QCheckBox("")
+        self.chk_single_thumb.setChecked(bool(self.config.get("embed_thumbnail", True)))
+
+        checks_grid.addWidget(self.chk_single_playlist, 0, 0)
+        checks_grid.addWidget(self.chk_single_subs, 0, 1)
+        checks_grid.addWidget(self.chk_single_sponsorblock, 1, 0)
+        checks_grid.addWidget(self.chk_single_thumb, 1, 1)
+        opts_grid.addLayout(checks_grid, 3, 0, 1, 4)
 
         opts_grid.setColumnStretch(1, 1)
         opts_grid.setColumnStretch(3, 1)
         vbox.addWidget(opts_card)
 
-        self.btn_enqueue_single = QPushButton("  Kuyruga Ekle ve Indirmeyi Baslat")
+        self.btn_enqueue_single = QPushButton("")
         self.btn_enqueue_single.setProperty("btnRole", "primary")
         self.btn_enqueue_single.setMinimumHeight(42)
         self.btn_enqueue_single.setIcon(make_vector_icon("download", "#FFFFFF", 18))
@@ -523,12 +623,11 @@ class MainWindow(QMainWindow):
     def start_url_analysis(self) -> None:
         url = self.input_single_url.text().strip()
         if not url:
-            QMessageBox.warning(self, "Eksik Bilgi", "Lutfen analiz edilecek medya baglantisini girin.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("msg_missing_url"))
             return
 
         self.btn_analyze.setEnabled(False)
-        self.btn_analyze.setText("Analiz Ediliyor...")
-        self.lbl_global_status.setText("Medya ust verileri sorgulaniyor...")
+        self.btn_analyze.setText(self.t("btn_analyzing"))
 
         cookies = str(self.config.get("cookies_file", "") or "")
         proxy = str(self.config.get("proxy_url", "") or "")
@@ -544,15 +643,14 @@ class MainWindow(QMainWindow):
 
     def _on_analysis_ready_ui(self, analysis: MediaAnalysis) -> None:
         self.btn_analyze.setEnabled(True)
-        self.btn_analyze.setText("  Analiz Et")
+        self.btn_analyze.setText(f"  {self.t('btn_analyze')}")
 
         self.lbl_meta_title.setText(analysis.title)
-        pl_note = f"Oynatma Listesi ({analysis.entry_count} Oge)" if analysis.is_playlist else "Tekil Medya"
-        self.lbl_meta_sub.setText(f"Yayinci / Kanal: {analysis.uploader}   |   Tur: {pl_note}")
+        self.lbl_meta_sub.setText(f"{analysis.uploader}  ({analysis.entry_count})")
 
-        res_str = ", ".join(f"{h}p" for h in analysis.available_heights[:6]) if analysis.available_heights else "Otomatik Akis"
+        res_str = ", ".join(f"{h}p" for h in analysis.available_heights[:6]) if analysis.available_heights else "Auto"
         self.lbl_meta_formats.setText(
-            f"Cozumleyici: {analysis.extractor}   |   Sure: {analysis.duration_str}   |   Cozunurlukler: {res_str}"
+            self.t("meta_formats_line", ext=analysis.extractor, dur=analysis.duration_str, res=res_str)
         )
 
         if analysis.is_playlist:
@@ -570,24 +668,22 @@ class MainWindow(QMainWindow):
                 self.lbl_thumb.setPixmap(scaled)
             else:
                 self.lbl_thumb.setPixmap(QPixmap())
-                self.lbl_thumb.setText("ONIZLEME HAZIR")
+                self.lbl_thumb.setText("OK")
         else:
             self.lbl_thumb.setPixmap(QPixmap())
             self.lbl_thumb.setText(analysis.extractor.upper()[:14])
 
-        self.lbl_global_status.setText(f"Analiz tamamlandi: {analysis.title}")
+        self.lbl_global_status.setText(analysis.title)
 
     def _on_analysis_failed_ui(self, error_msg: str) -> None:
         self.btn_analyze.setEnabled(True)
-        self.btn_analyze.setText("  Analiz Et")
-        self.lbl_meta_title.setText("Analiz sirasinda bilgi alinamadi")
+        self.btn_analyze.setText(f"  {self.t('btn_analyze')}")
         self.lbl_meta_sub.setText(error_msg)
-        self.lbl_global_status.setText("Analiz tamamlanamadi; dogrudan indirmeyi deneyebilirsiniz.")
 
     def enqueue_single_download(self) -> None:
         url = self.input_single_url.text().strip()
         if not url:
-            QMessageBox.warning(self, "Eksik Bilgi", "Lutfen indirilecek medya baglantisini girin.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("msg_missing_url"))
             return
 
         clip_s = self.input_clip_start.text().strip()
@@ -598,12 +694,13 @@ class MainWindow(QMainWindow):
             if clip_e:
                 validate_timestamp(clip_e)
         except ValueError as err:
-            QMessageBox.warning(self, "Gecersiz Zaman Araligi", str(err))
+            QMessageBox.warning(self, self.t("msg_missing_title"), str(err))
             return
 
         audio_only = self.combo_single_mode.currentIndex() == 1
         container_choice = self.combo_single_container.currentText()
-        quality_code = QUALITY_MAP.get(self.combo_single_quality.currentText(), "best")
+        q_idx = max(0, self.combo_single_quality.currentIndex())
+        quality_code = QUALITY_CODES[q_idx] if q_idx < len(QUALITY_CODES) else "best"
 
         audio_codec = "mp3"
         audio_bitrate = "192"
@@ -621,8 +718,8 @@ class MainWindow(QMainWindow):
             container = container_choice.strip().lower()
 
         known_title = self.lbl_meta_title.text()
-        if known_title in ("Henuz medya analiz edilmedi", "Analiz sirasinda bilgi alinamadi"):
-            known_title = "Baglanti Bekleniyor"
+        if not known_title or known_title == self.t("meta_idle_title"):
+            known_title = "Queued Media"
 
         task = DownloadTask(
             url=url,
@@ -635,11 +732,12 @@ class MainWindow(QMainWindow):
             custom_filename=self.input_single_filename.text().strip(),
             allow_playlist=self.chk_single_playlist.isChecked(),
             subtitles=self.chk_single_subs.isChecked(),
+            sponsorblock=self.chk_single_sponsorblock.isChecked(),
+            embed_thumbnail=self.chk_single_thumb.isChecked(),
             clip_start=clip_s,
             clip_end=clip_e,
         )
-        added = self.download_manager.enqueue(task)
-        self.lbl_global_status.setText(f"{len(added)} oge indirme kuyruguna eklendi.")
+        self.download_manager.enqueue(task)
         self.nav_buttons[3].click()
 
     # ------------------------------------------------------------------
@@ -649,41 +747,39 @@ class MainWindow(QMainWindow):
     def _build_batch_sequence_page(self) -> QWidget:
         page = QWidget()
         vbox = QVBoxLayout(page)
-        vbox.setContentsMargins(24, 20, 24, 16)
+        vbox.setContentsMargins(24, 18, 24, 14)
         vbox.setSpacing(12)
 
-        hdr = QLabel("Toplu ve Parametrik Indirme")
-        hdr.setProperty("sectionTitle", True)
-        desc = QLabel(
-            "Birden fazla baglantiyi tek seferde kuyruga aktarin veya ardisik numarali medya "
-            "adreslerinden otomatik URL serisi olusturun."
-        )
-        desc.setProperty("sectionDesc", True)
-        vbox.addWidget(hdr)
-        vbox.addWidget(desc)
+        self.lbl_p2_title = QLabel("")
+        self.lbl_p2_title.setProperty("sectionTitle", True)
+        self.lbl_p2_desc = QLabel("")
+        self.lbl_p2_desc.setProperty("sectionDesc", True)
+        self.lbl_p2_desc.setWordWrap(True)
+        vbox.addWidget(self.lbl_p2_title)
+        vbox.addWidget(self.lbl_p2_desc)
 
-        tabs = QTabWidget()
+        self.batch_tabs = QTabWidget()
 
-        # Sub-tab 1: Multi-URL Batch
         tab_multi = QWidget()
         m_vbox = QVBoxLayout(tab_multi)
         m_vbox.setContentsMargins(16, 14, 16, 14)
         m_vbox.setSpacing(10)
 
         top_tools = QHBoxLayout()
-        top_tools.addWidget(QLabel("Her satira bir medya baglantisi girin:"))
+        self.lbl_one_per_line = QLabel("")
+        top_tools.addWidget(self.lbl_one_per_line)
         top_tools.addStretch(1)
 
-        btn_load_txt = QPushButton("TXT Dosyasindan Yukle")
-        btn_load_txt.clicked.connect(self._import_batch_txt)
-        btn_paste_batch = QPushButton("Panodan Ekle")
-        btn_paste_batch.clicked.connect(self._paste_batch_urls)
-        btn_clear_batch = QPushButton("Temizle")
-        btn_clear_batch.clicked.connect(lambda: self.txt_batch_urls.clear())
+        self.btn_load_txt = QPushButton("")
+        self.btn_load_txt.clicked.connect(self._import_batch_txt)
+        self.btn_paste_batch = QPushButton("")
+        self.btn_paste_batch.clicked.connect(self._paste_batch_urls)
+        self.btn_clear_batch = QPushButton("")
+        self.btn_clear_batch.clicked.connect(lambda: self.txt_batch_urls.clear())
 
-        top_tools.addWidget(btn_load_txt)
-        top_tools.addWidget(btn_paste_batch)
-        top_tools.addWidget(btn_clear_batch)
+        top_tools.addWidget(self.btn_load_txt)
+        top_tools.addWidget(self.btn_paste_batch)
+        top_tools.addWidget(self.btn_clear_batch)
         m_vbox.addLayout(top_tools)
 
         self.txt_batch_urls = QPlainTextEdit()
@@ -693,31 +789,31 @@ class MainWindow(QMainWindow):
         m_vbox.addWidget(self.txt_batch_urls, 1)
 
         b_opts = QHBoxLayout()
-        b_opts.addWidget(QLabel("Cikti Formati:"))
+        self.lbl_output_profile = QLabel("")
+        b_opts.addWidget(self.lbl_output_profile)
         self.combo_batch_profile = QComboBox()
         self.combo_batch_profile.addItems([
-            "Video MP4 - En Iyi Kalite",
+            "Video MP4 - Auto Best",
             "Video MP4 - 1080p Full HD",
             "Video MP4 - 720p HD",
-            "Video MKV - En Iyi Kalite",
-            "Ses MP3 - 320 kbps",
-            "Ses MP3 - 192 kbps",
-            "Ses FLAC - Kayipsiz",
+            "Video MKV - Auto Best",
+            "Audio MP3 - 320 kbps",
+            "Audio MP3 - 192 kbps",
+            "Audio FLAC - Lossless",
         ])
         b_opts.addWidget(self.combo_batch_profile)
         b_opts.addStretch(1)
 
-        btn_start_batch = QPushButton("  Tum Listeyi Kuyruga Ekle")
-        btn_start_batch.setProperty("btnRole", "primary")
-        btn_start_batch.setMinimumHeight(38)
-        btn_start_batch.setIcon(make_vector_icon("batch", "#FFFFFF", 17))
-        btn_start_batch.clicked.connect(self.enqueue_batch_urls)
-        b_opts.addWidget(btn_start_batch)
+        self.btn_start_batch = QPushButton("")
+        self.btn_start_batch.setProperty("btnRole", "primary")
+        self.btn_start_batch.setMinimumHeight(38)
+        self.btn_start_batch.setIcon(make_vector_icon("batch", "#FFFFFF", 17))
+        self.btn_start_batch.clicked.connect(self.enqueue_batch_urls)
+        b_opts.addWidget(self.btn_start_batch)
         m_vbox.addLayout(b_opts)
 
-        tabs.addTab(tab_multi, "Coklu Baglanti Listesi")
+        self.batch_tabs.addTab(tab_multi, "")
 
-        # Sub-tab 2: Parametric Sequence Generator
         tab_seq = QWidget()
         s_vbox = QVBoxLayout(tab_seq)
         s_vbox.setContentsMargins(16, 14, 16, 14)
@@ -725,50 +821,52 @@ class MainWindow(QMainWindow):
 
         seq_row = QHBoxLayout()
         self.input_seq_url = QLineEdit()
-        self.input_seq_url.setPlaceholderText(
-            "Ornek: https://arsiv.ornek.org/egitim/modul-01/ders-01.mp4 veya https://site.com/koleksiyon-s01e01"
-        )
         self.input_seq_url.setMinimumHeight(34)
         self.input_seq_url.textChanged.connect(self._auto_parse_sequence_url)
         seq_row.addWidget(self.input_seq_url, 1)
 
-        btn_parse_seq = QPushButton("Sablonu Cozumle")
-        btn_parse_seq.setMinimumHeight(34)
-        btn_parse_seq.clicked.connect(self._auto_parse_sequence_url)
-        seq_row.addWidget(btn_parse_seq)
+        self.btn_parse_seq = QPushButton("")
+        self.btn_parse_seq.setMinimumHeight(34)
+        self.btn_parse_seq.clicked.connect(self._auto_parse_sequence_url)
+        seq_row.addWidget(self.btn_parse_seq)
         s_vbox.addLayout(seq_row)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(8)
 
-        grid.addWidget(QLabel("Koleksiyon / Klasor Adi:"), 0, 0)
-        self.input_seq_name = QLineEdit("Koleksiyon")
+        self.lbl_col_name = QLabel("")
+        grid.addWidget(self.lbl_col_name, 0, 0)
+        self.input_seq_name = QLineEdit("Collection")
         grid.addWidget(self.input_seq_name, 0, 1, 1, 3)
 
-        self.lbl_seq_status = QLabel("Sablon Durumu: Ornek baglanti bekleniyor.")
-        self.lbl_seq_status.setStyleSheet("color: #38BDF8; font-weight: 600;")
+        self.lbl_seq_status = QLabel("")
+        self.lbl_seq_status.setStyleSheet("color: #0284C7; font-weight: 600;")
         grid.addWidget(self.lbl_seq_status, 0, 4, 1, 4)
 
-        grid.addWidget(QLabel("Baslangic Grubu/Sezon:"), 1, 0)
+        self.lbl_g_start = QLabel("")
+        grid.addWidget(self.lbl_g_start, 1, 0)
         self.spin_g_start = QSpinBox()
         self.spin_g_start.setRange(1, 999)
         self.spin_g_start.setValue(1)
         grid.addWidget(self.spin_g_start, 1, 1)
 
-        grid.addWidget(QLabel("Baslangic Bolumu/No:"), 1, 2)
+        self.lbl_i_start = QLabel("")
+        grid.addWidget(self.lbl_i_start, 1, 2)
         self.spin_i_start = QSpinBox()
         self.spin_i_start.setRange(1, 9999)
         self.spin_i_start.setValue(1)
         grid.addWidget(self.spin_i_start, 1, 3)
 
-        grid.addWidget(QLabel("Bitis Grubu/Sezon:"), 1, 4)
+        self.lbl_g_end = QLabel("")
+        grid.addWidget(self.lbl_g_end, 1, 4)
         self.spin_g_end = QSpinBox()
         self.spin_g_end.setRange(1, 999)
         self.spin_g_end.setValue(1)
         grid.addWidget(self.spin_g_end, 1, 5)
 
-        grid.addWidget(QLabel("Bitis Bolumu/No:"), 1, 6)
+        self.lbl_i_end = QLabel("")
+        grid.addWidget(self.lbl_i_end, 1, 6)
         self.spin_i_end = QSpinBox()
         self.spin_i_end.setRange(1, 9999)
         self.spin_i_end.setValue(5)
@@ -777,7 +875,6 @@ class MainWindow(QMainWindow):
         s_vbox.addLayout(grid)
 
         self.table_seq_preview = QTableWidget(0, 3)
-        self.table_seq_preview.setHorizontalHeaderLabels(["Sira", "Kaydedilecek Dosya Adi", "Hedef Baglanti"])
         self.table_seq_preview.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table_seq_preview.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table_seq_preview.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -787,29 +884,24 @@ class MainWindow(QMainWindow):
         s_vbox.addWidget(self.table_seq_preview, 1)
 
         seq_actions = QHBoxLayout()
-        btn_preview_seq = QPushButton("Seriyi Tabloda Onizle")
-        btn_preview_seq.clicked.connect(self.preview_url_sequence)
-        seq_actions.addWidget(btn_preview_seq)
+        self.btn_preview_seq = QPushButton("")
+        self.btn_preview_seq.clicked.connect(self.preview_url_sequence)
+        seq_actions.addWidget(self.btn_preview_seq)
         seq_actions.addStretch(1)
 
-        btn_enqueue_seq = QPushButton("  Olusturulan Seriyi Kuyruga Ekle")
-        btn_enqueue_seq.setProperty("btnRole", "success")
-        btn_enqueue_seq.setMinimumHeight(38)
-        btn_enqueue_seq.clicked.connect(self.enqueue_url_sequence)
-        seq_actions.addWidget(btn_enqueue_seq)
+        self.btn_enqueue_seq = QPushButton("")
+        self.btn_enqueue_seq.setProperty("btnRole", "success")
+        self.btn_enqueue_seq.setMinimumHeight(38)
+        self.btn_enqueue_seq.clicked.connect(self.enqueue_url_sequence)
+        seq_actions.addWidget(self.btn_enqueue_seq)
         s_vbox.addLayout(seq_actions)
 
-        tabs.addTab(tab_seq, "Parametrik URL Serisi")
-        vbox.addWidget(tabs, 1)
+        self.batch_tabs.addTab(tab_seq, "")
+        vbox.addWidget(self.batch_tabs, 1)
         return page
 
     def _import_batch_txt(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Baglanti Listesi Sec",
-            "",
-            "Metin Dosyalari (*.txt);;Tum Dosyalar (*.*)",
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "TXT", "", "Text (*.txt);;All (*.*)")
         if path and os.path.isfile(path):
             content = Path(path).read_text(encoding="utf-8", errors="replace")
             existing = self.txt_batch_urls.toPlainText().strip()
@@ -830,17 +922,16 @@ class MainWindow(QMainWindow):
             if ln.strip() and not ln.strip().startswith("#")
         ]
         if not lines:
-            QMessageBox.warning(self, "Bos Liste", "Lutfen en az bir gecerli medya baglantisi girin.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("msg_missing_url"))
             return
 
         prof = self.combo_batch_profile.currentText()
-        mode = "audio" if prof.startswith("Ses") else "video"
+        mode = "audio" if prof.startswith("Audio") else "video"
         quality = "1080" if "1080p" in prof else ("720" if "720p" in prof else "best")
         container = "mkv" if "MKV" in prof else "mp4"
         acodec = "flac" if "FLAC" in prof else "mp3"
         abitrate = "320" if "320" in prof else "192"
 
-        total_added = 0
         for link in lines:
             task = DownloadTask(
                 url=link,
@@ -849,10 +940,11 @@ class MainWindow(QMainWindow):
                 container=container,
                 audio_codec=acodec,
                 audio_bitrate=abitrate,
+                sponsorblock=bool(self.config.get("sponsorblock", False)),
+                embed_thumbnail=bool(self.config.get("embed_thumbnail", True)),
             )
-            total_added += len(self.download_manager.enqueue(task))
+            self.download_manager.enqueue(task)
 
-        self.lbl_global_status.setText(f"Toplu listeden {total_added} oge kuyruga eklendi.")
         self.nav_buttons[3].click()
 
     def _auto_parse_sequence_url(self) -> None:
@@ -867,48 +959,46 @@ class MainWindow(QMainWindow):
             self.spin_g_end.setValue(gv)
             self.spin_i_start.setValue(i_val)
             self.spin_i_end.setValue(min(9999, i_val + 4))
-            self.lbl_seq_status.setText(f"Sablon Algilandi: {clean_name} (Grup {gv}, Baslangic {i_val})")
+            self.lbl_seq_status.setText(self.t("seq_detected", name=clean_name, g=gv, i=i_val))
         else:
-            self.lbl_seq_status.setText("Sablon Durumu: Baglantida ardisik numara algilanamadi.")
+            self.lbl_seq_status.setText(self.t("seq_failed"))
 
     def preview_url_sequence(self) -> bool:
         url = self.input_seq_url.text().strip()
         tmpl, _, _, _ = parse_sequence_template(url)
         if not tmpl:
-            QMessageBox.warning(self, "Sablon Hatasi", "Girilen baglantidan ardisik numara sablonu cikarilamadi.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("seq_failed"))
             return False
 
         gs, is_ = self.spin_g_start.value(), self.spin_i_start.value()
         ge, ie = self.spin_g_end.value(), self.spin_i_end.value()
         if (ge < gs) or (ge == gs and ie < is_):
-            QMessageBox.warning(self, "Aralik Hatasi", "Bitis degerleri baslangic degerlerinden kucuk olamaz.")
             return False
 
         items = expand_url_sequence(tmpl, gs, is_, ge, ie)
         self._sequence_preview_items = items
-        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Koleksiyon")
+        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Collection")
 
         self.table_seq_preview.setRowCount(len(items))
         for row_idx, (gen_url, g_num, i_num) in enumerate(items):
-            fname = f"{col_name}_G{g_num:02d}_B{i_num:02d}"
+            fname = f"{col_name}_G{g_num:02d}_E{i_num:02d}"
             self.table_seq_preview.setItem(row_idx, 0, QTableWidgetItem(str(row_idx + 1)))
             self.table_seq_preview.setItem(row_idx, 1, QTableWidgetItem(fname))
             self.table_seq_preview.setItem(row_idx, 2, QTableWidgetItem(gen_url))
 
-        self.lbl_seq_status.setText(f"{len(items)} baglanti uretildi ve onizlemeye hazir.")
+        self.lbl_seq_status.setText(self.t("seq_ready", count=len(items)))
         return True
 
     def enqueue_url_sequence(self) -> None:
-        if not self._sequence_preview_items:
-            if not self.preview_url_sequence():
-                return
+        if not self._sequence_preview_items and not self.preview_url_sequence():
+            return
         if not self._sequence_preview_items:
             return
 
-        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Koleksiyon")
+        col_name = sanitize_filename(self.input_seq_name.text().strip(), "Collection")
         for gen_url, g_num, i_num in self._sequence_preview_items:
-            fname = f"{col_name}_G{g_num:02d}_B{i_num:02d}"
-            sub = os.path.join(col_name, f"Grup_{g_num:02d}")
+            fname = f"{col_name}_G{g_num:02d}_E{i_num:02d}"
+            sub = os.path.join(col_name, f"Group_{g_num:02d}")
             task = DownloadTask(
                 url=gen_url,
                 title=fname,
@@ -920,129 +1010,138 @@ class MainWindow(QMainWindow):
             )
             self.download_manager.enqueue(task)
 
-        count = len(self._sequence_preview_items)
         self._sequence_preview_items = []
-        self.lbl_global_status.setText(f"{count} sirali baglanti kuyruga eklendi.")
         self.nav_buttons[3].click()
 
     # ------------------------------------------------------------------
-    # Page 3: Audio Studio & Offline Local FFmpeg Converter
+    # Page 3: Audio Studio & Offline FFmpeg Toolbox
     # ------------------------------------------------------------------
 
     def _build_audio_converter_page(self) -> QWidget:
         page = QWidget()
         vbox = QVBoxLayout(page)
-        vbox.setContentsMargins(24, 20, 24, 16)
-        vbox.setSpacing(14)
+        vbox.setContentsMargins(24, 18, 24, 14)
+        vbox.setSpacing(12)
 
-        hdr = QLabel("Ses Studyosu ve Yerel Donusturucu")
-        hdr.setProperty("sectionTitle", True)
-        desc = QLabel(
-            "Cevrimici kaynaklardan (YouTube, SoundCloud, Spotify parca/album/liste) yuksek kaliteli ses "
-            "ayristirin veya bilgisayarinizdaki medya dosyalarini cevrimdisi FFmpeg motoruyla donusturun."
-        )
-        desc.setProperty("sectionDesc", True)
-        desc.setWordWrap(True)
-        vbox.addWidget(hdr)
-        vbox.addWidget(desc)
+        self.lbl_p3_title = QLabel("")
+        self.lbl_p3_title.setProperty("sectionTitle", True)
+        self.lbl_p3_desc = QLabel("")
+        self.lbl_p3_desc.setProperty("sectionDesc", True)
+        self.lbl_p3_desc.setWordWrap(True)
+        vbox.addWidget(self.lbl_p3_title)
+        vbox.addWidget(self.lbl_p3_desc)
 
-        # Card 1: Online Audio Extractor
         online_card = QFrame()
         online_card.setProperty("card", True)
         o_vbox = QVBoxLayout(online_card)
-        o_vbox.setContentsMargins(16, 14, 16, 14)
+        o_vbox.setContentsMargins(16, 12, 16, 12)
         o_vbox.setSpacing(10)
 
-        o_title = QLabel("Cevrimici Ses ve Muzik Ayristirici")
-        o_title.setProperty("cardHeader", True)
-        o_vbox.addWidget(o_title)
+        self.lbl_card_online_audio = QLabel("")
+        self.lbl_card_online_audio.setProperty("cardHeader", True)
+        o_vbox.addWidget(self.lbl_card_online_audio)
 
         self.input_audio_url = QLineEdit()
         self.input_audio_url.setMinimumHeight(36)
         self.input_audio_url.setPlaceholderText(
-            "https://open.spotify.com/track/... veya playlist/... veya https://www.youtube.com/watch?v=..."
+            "https://open.spotify.com/track/... | album/... | playlist/... | https://www.youtube.com/watch?v=..."
         )
         o_vbox.addWidget(self.input_audio_url)
 
         o_opts = QHBoxLayout()
         o_opts.setSpacing(12)
-        o_opts.addWidget(QLabel("Ses Formati:"))
+        self.lbl_audio_codec = QLabel("")
+        o_opts.addWidget(self.lbl_audio_codec)
         self.combo_audio_codec = QComboBox()
         self.combo_audio_codec.addItems(["MP3", "FLAC", "WAV", "M4A", "OPUS"])
         o_opts.addWidget(self.combo_audio_codec)
 
-        o_opts.addWidget(QLabel("Bit Hizi (Bitrate):"))
+        self.lbl_bitrate = QLabel("")
+        o_opts.addWidget(self.lbl_bitrate)
         self.combo_audio_bitrate = QComboBox()
         self.combo_audio_bitrate.addItems(["320 kbps", "256 kbps", "192 kbps", "128 kbps"])
         self.combo_audio_bitrate.setCurrentIndex(0)
         o_opts.addWidget(self.combo_audio_bitrate)
 
-        self.chk_audio_playlist = QCheckBox("Oynatma listesinin tamamini indir")
+        self.chk_audio_playlist = QCheckBox("")
         self.chk_audio_playlist.setChecked(True)
         o_opts.addWidget(self.chk_audio_playlist)
         o_opts.addStretch(1)
 
-        btn_dl_audio = QPushButton("  Ses Olarak Indir")
-        btn_dl_audio.setProperty("btnRole", "primary")
-        btn_dl_audio.setMinimumHeight(38)
-        btn_dl_audio.setIcon(make_vector_icon("audio", "#FFFFFF", 17))
-        btn_dl_audio.clicked.connect(self.enqueue_audio_extraction)
-        o_opts.addWidget(btn_dl_audio)
+        self.btn_dl_audio = QPushButton("")
+        self.btn_dl_audio.setProperty("btnRole", "primary")
+        self.btn_dl_audio.setMinimumHeight(38)
+        self.btn_dl_audio.setIcon(make_vector_icon("audio", "#FFFFFF", 17))
+        self.btn_dl_audio.clicked.connect(self.enqueue_audio_extraction)
+        o_opts.addWidget(self.btn_dl_audio)
         o_vbox.addLayout(o_opts)
         vbox.addWidget(online_card)
 
-        # Card 2: Offline Local File Converter
         conv_card = QFrame()
         conv_card.setProperty("card", True)
         c_vbox = QVBoxLayout(conv_card)
-        c_vbox.setContentsMargins(16, 14, 16, 14)
+        c_vbox.setContentsMargins(16, 12, 16, 12)
         c_vbox.setSpacing(10)
 
-        c_title = QLabel("Yerel Medya Dosyasi Donusturucu (Cevrimdisi Yerlesik FFmpeg)")
-        c_title.setProperty("cardHeader", True)
-        c_vbox.addWidget(c_title)
+        self.lbl_card_offline_studio = QLabel("")
+        self.lbl_card_offline_studio.setProperty("cardHeader", True)
+        c_vbox.addWidget(self.lbl_card_offline_studio)
 
         file_row = QHBoxLayout()
         self.input_local_file = QLineEdit()
         self.input_local_file.setMinimumHeight(35)
-        self.input_local_file.setPlaceholderText("Bilgisayarinizdan video veya ses dosyasi secin (.mp4, .mkv, .webm, .mov, .wav, .flac...)")
         file_row.addWidget(self.input_local_file, 1)
 
-        btn_pick_local = QPushButton("Dosya Sec")
-        btn_pick_local.setMinimumHeight(35)
-        btn_pick_local.clicked.connect(self._pick_local_media_file)
-        file_row.addWidget(btn_pick_local)
+        self.btn_pick_local = QPushButton("")
+        self.btn_pick_local.setMinimumHeight(35)
+        self.btn_pick_local.clicked.connect(self._pick_local_media_file)
+        file_row.addWidget(self.btn_pick_local)
         c_vbox.addLayout(file_row)
 
-        c_opts = QHBoxLayout()
-        c_opts.setSpacing(12)
-        c_opts.addWidget(QLabel("Hedef Profil:"))
+        trim_row = QHBoxLayout()
+        self.lbl_studio_op = QLabel("")
+        trim_row.addWidget(self.lbl_studio_op)
         self.combo_conv_preset = QComboBox()
         self.combo_conv_preset.addItems(list(SUPPORTED_CONVERSIONS.keys()))
-        self.combo_conv_preset.setMinimumWidth(230)
-        c_opts.addWidget(self.combo_conv_preset)
-        c_opts.addStretch(1)
+        self.combo_conv_preset.setMinimumWidth(250)
+        trim_row.addWidget(self.combo_conv_preset)
 
-        self.btn_start_conv = QPushButton("Donusturmeyi Baslat")
+        self.lbl_local_trim = QLabel("")
+        trim_row.addWidget(self.lbl_local_trim)
+        self.input_local_trim_start = QLineEdit()
+        self.input_local_trim_start.setPlaceholderText("00:00:00")
+        self.input_local_trim_start.setFixedWidth(85)
+        self.input_local_trim_end = QLineEdit()
+        self.input_local_trim_end.setPlaceholderText("00:00:30")
+        self.input_local_trim_end.setFixedWidth(85)
+        trim_row.addWidget(self.input_local_trim_start)
+        trim_row.addWidget(self.input_local_trim_end)
+        trim_row.addStretch(1)
+        c_vbox.addLayout(trim_row)
+
+        c_opts = QHBoxLayout()
+        c_opts.setSpacing(10)
+        self.btn_start_conv = QPushButton("")
         self.btn_start_conv.setProperty("btnRole", "success")
         self.btn_start_conv.setMinimumHeight(36)
         self.btn_start_conv.clicked.connect(self.start_local_conversion)
         c_opts.addWidget(self.btn_start_conv)
 
-        self.btn_cancel_conv = QPushButton("Iptal")
+        self.btn_cancel_conv = QPushButton("")
         self.btn_cancel_conv.setProperty("btnRole", "danger")
         self.btn_cancel_conv.setMinimumHeight(36)
         self.btn_cancel_conv.setEnabled(False)
         self.btn_cancel_conv.clicked.connect(self.converter.cancel)
         c_opts.addWidget(self.btn_cancel_conv)
 
-        self.btn_reveal_conv = QPushButton("Ciktiyi Goster")
+        self.btn_reveal_conv = QPushButton("")
         self.btn_reveal_conv.setMinimumHeight(36)
         self.btn_reveal_conv.setEnabled(False)
         self.btn_reveal_conv.clicked.connect(
             lambda: open_path_in_os(self._last_converted_file, reveal_in_folder=True)
         )
         c_opts.addWidget(self.btn_reveal_conv)
+        c_opts.addStretch(1)
         c_vbox.addLayout(c_opts)
 
         self.conv_progress = QProgressBar()
@@ -1051,7 +1150,7 @@ class MainWindow(QMainWindow):
         self.conv_progress.setFixedHeight(16)
         c_vbox.addWidget(self.conv_progress)
 
-        self.lbl_conv_status = QLabel("Hazir. Cevrimdisi donusturme internet baglantisi gerektirmez.")
+        self.lbl_conv_status = QLabel("")
         self.lbl_conv_status.setProperty("muted", True)
         c_vbox.addWidget(self.lbl_conv_status)
 
@@ -1062,7 +1161,7 @@ class MainWindow(QMainWindow):
     def enqueue_audio_extraction(self) -> None:
         url = self.input_audio_url.text().strip()
         if not url:
-            QMessageBox.warning(self, "Eksik Bilgi", "Lutfen bir video, muzik veya Spotify baglantisi girin.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), self.t("msg_missing_url"))
             return
 
         codec = self.combo_audio_codec.currentText().strip().lower()
@@ -1074,17 +1173,17 @@ class MainWindow(QMainWindow):
             audio_codec=codec,
             audio_bitrate=bitrate,
             allow_playlist=self.chk_audio_playlist.isChecked(),
+            embed_thumbnail=bool(self.config.get("embed_thumbnail", True)),
         )
-        added = self.download_manager.enqueue(task)
-        self.lbl_global_status.setText(f"{len(added)} ses gorevi kuyruga eklendi.")
+        self.download_manager.enqueue(task)
         self.nav_buttons[3].click()
 
     def _pick_local_media_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Donusturulecek Medya Dosyasini Sec",
+            "Media",
             self.config.get("download_dir", ""),
-            "Medya Dosyalari (*.mp4 *.mkv *.webm *.mov *.avi *.flv *.ts *.mp3 *.m4a *.wav *.flac *.ogg *.opus);;Tum Dosyalar (*.*)",
+            "Media (*.mp4 *.mkv *.webm *.mov *.avi *.flv *.ts *.mp3 *.m4a *.wav *.flac *.ogg *.opus);;All (*.*)",
         )
         if path:
             self.input_local_file.setText(path)
@@ -1092,18 +1191,29 @@ class MainWindow(QMainWindow):
     def start_local_conversion(self) -> None:
         src = self.input_local_file.text().strip()
         if not src or not os.path.isfile(src):
-            QMessageBox.warning(self, "Dosya Bulunamadi", "Lutfen gecerli bir yerel medya dosyasi secin.")
+            QMessageBox.warning(self, self.t("msg_missing_title"), src or "File not found")
+            return
+
+        ts = self.input_local_trim_start.text().strip()
+        te = self.input_local_trim_end.text().strip()
+        try:
+            if ts:
+                validate_timestamp(ts)
+            if te:
+                validate_timestamp(te)
+        except ValueError as err:
+            QMessageBox.warning(self, self.t("msg_missing_title"), str(err))
             return
 
         preset = self.combo_conv_preset.currentText()
         out_base = Path(self.config.get("download_dir"))
-        out_dir = str(out_base / "Donusturulenler") if self.config.get("organize_subfolders", True) else str(out_base)
+        out_dir = str(out_base / "Processed") if self.config.get("organize_subfolders", True) else str(out_base)
 
         self.btn_start_conv.setEnabled(False)
         self.btn_cancel_conv.setEnabled(True)
         self.btn_reveal_conv.setEnabled(False)
         self.conv_progress.setValue(0)
-        self.lbl_conv_status.setText("Donusturme baslatildi...")
+        self.lbl_conv_status.setText(self.t("status_processing"))
 
         def worker() -> None:
             try:
@@ -1111,6 +1221,8 @@ class MainWindow(QMainWindow):
                     input_path=src,
                     output_dir=out_dir,
                     preset_label=preset,
+                    trim_start=ts,
+                    trim_end=te,
                     on_progress=lambda ratio, txt: self.sig_conv_progress.emit(ratio, txt),
                     on_log=lambda msg: self.sig_log_message.emit(msg),
                 )
@@ -1122,7 +1234,7 @@ class MainWindow(QMainWindow):
 
     def _on_conv_progress_ui(self, ratio: float, status_txt: str) -> None:
         self.conv_progress.setValue(int(ratio * 100))
-        self.lbl_conv_status.setText(status_txt)
+        self.lbl_conv_status.setText(f"{self.t('status_processing')}: {status_txt}")
 
     def _on_conv_finished_ui(self, out_file: str) -> None:
         self._last_converted_file = out_file
@@ -1130,13 +1242,13 @@ class MainWindow(QMainWindow):
         self.btn_cancel_conv.setEnabled(False)
         self.btn_reveal_conv.setEnabled(True)
         self.conv_progress.setValue(100)
-        self.lbl_conv_status.setText(f"Tamamlandi: {out_file}")
+        self.lbl_conv_status.setText(f"{self.t('status_completed')}: {out_file}")
         self.config.append_history(
             title=Path(out_file).name,
-            source_url="Yerel Dosya Donusumu",
+            source_url="Offline FFmpeg Studio",
             output_path=out_file,
             media_type=self.combo_conv_preset.currentText(),
-            status="Tamamlandi",
+            status="completed",
         )
 
     def _on_conv_failed_ui(self, err: str) -> None:
@@ -1151,56 +1263,64 @@ class MainWindow(QMainWindow):
     def _build_queue_history_page(self) -> QWidget:
         page = QWidget()
         vbox = QVBoxLayout(page)
-        vbox.setContentsMargins(24, 20, 24, 16)
+        vbox.setContentsMargins(24, 18, 24, 14)
         vbox.setSpacing(12)
 
-        hdr = QLabel("Indirme Kuyrugu ve Gecmis")
-        hdr.setProperty("sectionTitle", True)
-        desc = QLabel(
-            "Aktif indirmeleri canli hiz, boyut ve ilerleme durumuyla izleyin; tamamlanan dosyalari dogrudan acin."
-        )
-        desc.setProperty("sectionDesc", True)
-        vbox.addWidget(hdr)
-        vbox.addWidget(desc)
+        self.lbl_p4_title = QLabel("")
+        self.lbl_p4_title.setProperty("sectionTitle", True)
+        self.lbl_p4_desc = QLabel("")
+        self.lbl_p4_desc.setProperty("sectionDesc", True)
+        self.lbl_p4_desc.setWordWrap(True)
+        vbox.addWidget(self.lbl_p4_title)
+        vbox.addWidget(self.lbl_p4_desc)
 
         self.queue_tabs = QTabWidget()
 
-        # Tab 1: Active Queue
         q_tab = QWidget()
         q_vbox = QVBoxLayout(q_tab)
         q_vbox.setContentsMargins(14, 12, 14, 12)
         q_vbox.setSpacing(10)
 
         q_tools = QHBoxLayout()
-        btn_open_file = QPushButton("Dosyayi Ac")
-        btn_open_file.clicked.connect(lambda: self._open_selected_queue_item(reveal=False))
-        btn_reveal_file = QPushButton("Klasorde Goster")
-        btn_reveal_file.clicked.connect(lambda: self._open_selected_queue_item(reveal=True))
-        btn_retry_sel = QPushButton("Secileni Tekrar Dene")
-        btn_retry_sel.clicked.connect(self._retry_selected_queue_item)
-        btn_cancel_sel = QPushButton("Secileni Durdur")
-        btn_cancel_sel.setProperty("btnRole", "danger")
-        btn_cancel_sel.clicked.connect(self._cancel_selected_queue_item)
-        btn_clear_done = QPushButton("Tamamlananlari Temizle")
-        btn_clear_done.clicked.connect(self._clear_finished_queue_items)
+        self.btn_open_file = QPushButton("")
+        self.btn_open_file.clicked.connect(lambda: self._open_selected_queue_item(reveal=False))
+        self.btn_reveal_file = QPushButton("")
+        self.btn_reveal_file.clicked.connect(lambda: self._open_selected_queue_item(reveal=True))
+        self.btn_retry_sel = QPushButton("")
+        self.btn_retry_sel.clicked.connect(self._retry_selected_queue_item)
+        self.btn_cancel_sel = QPushButton("")
+        self.btn_cancel_sel.setProperty("btnRole", "danger")
+        self.btn_cancel_sel.clicked.connect(self._cancel_selected_queue_item)
+        self.btn_clear_done = QPushButton("")
+        self.btn_clear_done.clicked.connect(self._clear_finished_queue_items)
 
-        q_tools.addWidget(btn_open_file)
-        q_tools.addWidget(btn_reveal_file)
-        q_tools.addWidget(btn_retry_sel)
-        q_tools.addWidget(btn_cancel_sel)
+        q_tools.addWidget(self.btn_open_file)
+        q_tools.addWidget(self.btn_reveal_file)
+        q_tools.addWidget(self.btn_retry_sel)
+        q_tools.addWidget(self.btn_cancel_sel)
         q_tools.addStretch(1)
-        q_tools.addWidget(btn_clear_done)
+
+        self.lbl_after_done = QLabel("")
+        q_tools.addWidget(self.lbl_after_done)
+        self.combo_post_action = QComboBox()
+        for code in POST_ACTION_CODES:
+            self.combo_post_action.addItem("", code)
+        cur_post = str(self.config.get("post_queue_action", "none"))
+        if cur_post in POST_ACTION_CODES:
+            self.combo_post_action.setCurrentIndex(POST_ACTION_CODES.index(cur_post))
+        self.combo_post_action.currentIndexChanged.connect(
+            lambda idx: self.config.save_settings({"post_queue_action": POST_ACTION_CODES[max(0, idx)]})
+        )
+        q_tools.addWidget(self.combo_post_action)
+        q_tools.addWidget(self.btn_clear_done)
         q_vbox.addLayout(q_tools)
 
         self.table_queue = QTableWidget(0, 7)
-        self.table_queue.setHorizontalHeaderLabels([
-            "Medya Basligi", "Format", "Ilerleme", "Hiz", "Boyut", "Kalan", "Durum"
-        ])
         qh = self.table_queue.horizontalHeader()
         qh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         qh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         qh.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.table_queue.setColumnWidth(2, 155)
+        self.table_queue.setColumnWidth(2, 150)
         qh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         qh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         qh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
@@ -1212,30 +1332,31 @@ class MainWindow(QMainWindow):
         self.table_queue.cellDoubleClicked.connect(lambda _r, _c: self._open_selected_queue_item(reveal=False))
         q_vbox.addWidget(self.table_queue, 1)
 
-        self.queue_tabs.addTab(q_tab, "Aktif Kuyruk")
+        self.queue_tabs.addTab(q_tab, "")
 
-        # Tab 2: Persistent History
         h_tab = QWidget()
         h_vbox = QVBoxLayout(h_tab)
         h_vbox.setContentsMargins(14, 12, 14, 12)
         h_vbox.setSpacing(10)
 
         h_tools = QHBoxLayout()
-        btn_h_open = QPushButton("Dosyayi Ac")
-        btn_h_open.clicked.connect(lambda: self._open_selected_history_item(reveal=False))
-        btn_h_reveal = QPushButton("Klasorde Goster")
-        btn_h_reveal.clicked.connect(lambda: self._open_selected_history_item(reveal=True))
-        btn_h_clear = QPushButton("Gecmisi Temizle")
-        btn_h_clear.clicked.connect(self._clear_history)
+        self.btn_h_open = QPushButton("")
+        self.btn_h_open.clicked.connect(lambda: self._open_selected_history_item(reveal=False))
+        self.btn_h_reveal = QPushButton("")
+        self.btn_h_reveal.clicked.connect(lambda: self._open_selected_history_item(reveal=True))
+        self.btn_export_csv = QPushButton("")
+        self.btn_export_csv.clicked.connect(self._export_history_csv_ui)
+        self.btn_h_clear = QPushButton("")
+        self.btn_h_clear.clicked.connect(self._clear_history)
 
-        h_tools.addWidget(btn_h_open)
-        h_tools.addWidget(btn_h_reveal)
+        h_tools.addWidget(self.btn_h_open)
+        h_tools.addWidget(self.btn_h_reveal)
+        h_tools.addWidget(self.btn_export_csv)
         h_tools.addStretch(1)
-        h_tools.addWidget(btn_h_clear)
+        h_tools.addWidget(self.btn_h_clear)
         h_vbox.addLayout(h_tools)
 
         self.table_history = QTableWidget(0, 4)
-        self.table_history.setHorizontalHeaderLabels(["Tarih", "Baslik", "Tur / Format", "Kayit Yolu"])
         hh = self.table_history.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -1248,9 +1369,14 @@ class MainWindow(QMainWindow):
         self.table_history.cellDoubleClicked.connect(lambda _r, _c: self._open_selected_history_item(reveal=False))
         h_vbox.addWidget(self.table_history, 1)
 
-        self.queue_tabs.addTab(h_tab, "Indirme Gecmisi")
+        self.queue_tabs.addTab(h_tab, "")
         vbox.addWidget(self.queue_tabs, 1)
         return page
+
+    def _translate_status(self, status_code: str) -> str:
+        key = f"status_{status_code}"
+        translated = self.t(key)
+        return translated if translated != key else status_code
 
     def _on_task_updated_ui(self, task: DownloadTask) -> None:
         row = self._row_by_task_id.get(task.task_id)
@@ -1284,15 +1410,12 @@ class MainWindow(QMainWindow):
             self.table_queue.setItem(row, 3, QTableWidgetItem(task.speed_text))
             self.table_queue.setItem(row, 4, QTableWidgetItem(task.size_text))
             self.table_queue.setItem(row, 5, QTableWidgetItem(task.eta_text))
-            self.table_queue.setItem(row, 6, QTableWidgetItem(task.status))
+            self.table_queue.setItem(row, 6, QTableWidgetItem(""))
 
         title_cell = self.table_queue.item(row, 0)
         if title_cell:
             title_cell.setText(task.title)
-            if task.error_message:
-                title_cell.setToolTip(task.error_message)
-            elif task.output_path:
-                title_cell.setToolTip(task.output_path)
+            title_cell.setToolTip(task.error_message or task.output_path or task.url)
 
         wrap = self.table_queue.cellWidget(row, 2)
         if wrap:
@@ -1300,59 +1423,70 @@ class MainWindow(QMainWindow):
             if bar:
                 bar.setValue(int(task.progress * 100))
 
-        for col_idx, val in ((3, task.speed_text), (4, task.size_text), (5, task.eta_text), (6, task.status)):
+        status_label = self._translate_status(task.status)
+        for col_idx, val in ((3, task.speed_text), (4, task.size_text), (5, task.eta_text), (6, status_label)):
             cell = self.table_queue.item(row, col_idx)
             if cell:
                 cell.setText(val)
 
         status_cell = self.table_queue.item(row, 6)
         if status_cell:
+            status_cell.setData(Qt.ItemDataRole.UserRole, task.status)
             color_map = {
-                "Tamamlandi": "#10B981",
-                "Indiriliyor": "#38BDF8",
-                "Isleniyor": "#F59E0B",
-                "Hata": "#EF4444",
-                "Iptal Edildi": "#94A3B8",
+                "completed": "#10B981",
+                "downloading": "#0284C7",
+                "processing": "#D97706",
+                "error": "#EF4444",
+                "cancelled": "#64748B",
             }
-            status_cell.setForeground(QColor(color_map.get(task.status, "#CBD5E1")))
+            status_cell.setForeground(QColor(color_map.get(task.status, "#64748B")))
             if task.error_message:
                 status_cell.setToolTip(task.error_message)
 
         self._refresh_global_progress()
-        if task.status == "Tamamlandi":
+        if task.status == "completed":
             self.refresh_history_table()
 
     def _refresh_global_progress(self) -> None:
         all_tasks = self.download_manager.get_all_tasks()
         active = [
             t for t in all_tasks
-            if t.status in ("Bekliyor", "Cozumleniyor", "Indiriliyor", "Isleniyor")
+            if t.status in ("queued", "resolving", "downloading", "processing")
         ]
-        self.lbl_active_badge.setText(f"Aktif Indirme: {len(active)}")
+        self.lbl_active_badge.setText(self.t("active_tasks", count=len(active)))
 
         if active:
+            self._had_active_downloads = True
             avg = sum(t.progress for t in active) / len(active)
             self.global_progress.setValue(int(avg * 100))
             lead = active[0]
             self.lbl_global_status.setText(
-                f"{lead.status}: {lead.title[:58]} ({lead.speed_text})"
+                f"{self._translate_status(lead.status)}: {lead.title[:58]} ({lead.speed_text})"
             )
         else:
-            if all_tasks and all(t.status == "Tamamlandi" for t in all_tasks):
+            if self._had_active_downloads and all_tasks:
+                self._had_active_downloads = False
                 self.global_progress.setValue(100)
-                self.lbl_global_status.setText("Kuyruktaki tum islemler tamamlandi.")
-            else:
+                self._trigger_post_queue_action()
+            elif not all_tasks:
                 self.global_progress.setValue(0)
+
+    def _trigger_post_queue_action(self) -> None:
+        action = str(self.config.get("post_queue_action", "none"))
+        if action == "open_dir":
+            self.open_downloads_folder()
+        elif action == "beep":
+            QApplication.beep()
+        elif action == "exit":
+            self.close()
 
     def _selected_queue_task_ids(self) -> List[str]:
         rows = sorted({idx.row() for idx in self.table_queue.selectedIndexes()})
         ids: List[str] = []
         for r in rows:
             item = self.table_queue.item(r, 0)
-            if item:
-                tid = item.data(Qt.ItemDataRole.UserRole)
-                if tid:
-                    ids.append(str(tid))
+            if item and item.data(Qt.ItemDataRole.UserRole):
+                ids.append(str(item.data(Qt.ItemDataRole.UserRole)))
         return ids
 
     def _cancel_selected_queue_item(self) -> None:
@@ -1370,8 +1504,6 @@ class MainWindow(QMainWindow):
         task = self.download_manager.get_task(tids[0])
         if task and task.output_path and os.path.exists(task.output_path):
             open_path_in_os(task.output_path, reveal_in_folder=reveal)
-        else:
-            QMessageBox.information(self, "Dosya Hazir Degil", "Secilen ogenin cikti dosyasi henuz mevcut degil.")
 
     def _clear_finished_queue_items(self) -> None:
         self.download_manager.clear_finished()
@@ -1398,8 +1530,13 @@ class MainWindow(QMainWindow):
         path_item = self.table_history.item(rows[0], 3)
         if path_item and os.path.exists(path_item.text()):
             open_path_in_os(path_item.text(), reveal_in_folder=reveal)
-        else:
-            QMessageBox.warning(self, "Dosya Bulunamadi", "Kayitli dosya diskten tasinmis veya silinmis.")
+
+    def _export_history_csv_ui(self) -> None:
+        default_csv = str(Path(self.config.get("download_dir", "")) / "streamvault_history.csv")
+        target, _ = QFileDialog.getSaveFileName(self, "CSV", default_csv, "CSV (*.csv)")
+        if target:
+            count = self.config.export_history_csv(target)
+            self.lbl_global_status.setText(f"CSV ({count}): {target}")
 
     def _clear_history(self) -> None:
         self.config.clear_history()
@@ -1416,20 +1553,17 @@ class MainWindow(QMainWindow):
 
         page = QWidget()
         vbox = QVBoxLayout(page)
-        vbox.setContentsMargins(24, 20, 24, 16)
+        vbox.setContentsMargins(24, 18, 24, 14)
         vbox.setSpacing(14)
 
-        hdr = QLabel("Ayarlar ve Sistem Tanilama")
-        hdr.setProperty("sectionTitle", True)
-        desc = QLabel(
-            "Tasinabilir depolama dizinini, eszamanli is parcacigi sayisini, ag kurallarini "
-            "ve gomulu medya motorlarinin durumunu yonetin."
-        )
-        desc.setProperty("sectionDesc", True)
-        vbox.addWidget(hdr)
-        vbox.addWidget(desc)
+        self.lbl_p5_title = QLabel("")
+        self.lbl_p5_title.setProperty("sectionTitle", True)
+        self.lbl_p5_desc = QLabel("")
+        self.lbl_p5_desc.setProperty("sectionDesc", True)
+        self.lbl_p5_desc.setWordWrap(True)
+        vbox.addWidget(self.lbl_p5_title)
+        vbox.addWidget(self.lbl_p5_desc)
 
-        # Storage & Behavior Card
         cfg_card = QFrame()
         cfg_card.setProperty("card", True)
         grid = QGridLayout(cfg_card)
@@ -1437,84 +1571,110 @@ class MainWindow(QMainWindow):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(10)
 
-        grid.addWidget(QLabel("Varsayilan Indirme Klasoru:"), 0, 0)
+        self.lbl_cfg_lang = QLabel("")
+        grid.addWidget(self.lbl_cfg_lang, 0, 0)
+        self.combo_cfg_lang = QComboBox()
+        for code, display in SUPPORTED_LANGUAGES.items():
+            self.combo_cfg_lang.addItem(f"{display} ({code.upper()})", code)
+        cur_lang = str(self.config.get("language", "tr"))
+        if cur_lang in SUPPORTED_LANGUAGES:
+            self.combo_cfg_lang.setCurrentIndex(list(SUPPORTED_LANGUAGES.keys()).index(cur_lang))
+        self.combo_cfg_lang.currentIndexChanged.connect(self._on_cfg_lang_changed)
+        grid.addWidget(self.combo_cfg_lang, 0, 1)
+
+        self.lbl_cfg_theme = QLabel("")
+        grid.addWidget(self.lbl_cfg_theme, 0, 2)
+        self.combo_cfg_theme = QComboBox()
+        self.combo_cfg_theme.addItem("", "dark")
+        self.combo_cfg_theme.addItem("", "light")
+        self.combo_cfg_theme.setCurrentIndex(1 if self.config.get("theme") == "light" else 0)
+        self.combo_cfg_theme.currentIndexChanged.connect(
+            lambda idx: self.apply_theme("light" if idx == 1 else "dark")
+        )
+        grid.addWidget(self.combo_cfg_theme, 0, 3)
+
+        self.lbl_cfg_dir = QLabel("")
+        grid.addWidget(self.lbl_cfg_dir, 1, 0)
         self.input_cfg_dir = QLineEdit(str(self.config.get("download_dir", "")))
-        grid.addWidget(self.input_cfg_dir, 0, 1, 1, 2)
-        btn_browse_dir = QPushButton("Gozat")
-        btn_browse_dir.clicked.connect(self._browse_download_dir)
-        grid.addWidget(btn_browse_dir, 0, 3)
+        grid.addWidget(self.input_cfg_dir, 1, 1, 1, 2)
+        self.btn_browse_dir = QPushButton("")
+        self.btn_browse_dir.clicked.connect(self._browse_download_dir)
+        grid.addWidget(self.btn_browse_dir, 1, 3)
 
-        grid.addWidget(QLabel("Dosya Adlandirma Sablonu:"), 1, 0)
+        self.lbl_cfg_tmpl = QLabel("")
+        grid.addWidget(self.lbl_cfg_tmpl, 2, 0)
         self.combo_cfg_template = QComboBox()
-        self.combo_cfg_template.addItems(list(FILENAME_TEMPLATE_MAP.keys()))
-        cur_tmpl = self.config.get("filename_template", "title")
-        for idx, val in enumerate(FILENAME_TEMPLATE_MAP.values()):
-            if val == cur_tmpl:
-                self.combo_cfg_template.setCurrentIndex(idx)
-                break
-        grid.addWidget(self.combo_cfg_template, 1, 1)
+        for code in TEMPLATE_CODES:
+            self.combo_cfg_template.addItem("", code)
+        cur_tmpl = str(self.config.get("filename_template", "title"))
+        if cur_tmpl in TEMPLATE_CODES:
+            self.combo_cfg_template.setCurrentIndex(TEMPLATE_CODES.index(cur_tmpl))
+        grid.addWidget(self.combo_cfg_template, 2, 1)
 
-        grid.addWidget(QLabel("Eszamanli Indirme Sayisi:"), 1, 2)
+        self.lbl_cfg_workers = QLabel("")
+        grid.addWidget(self.lbl_cfg_workers, 2, 2)
         self.spin_cfg_workers = QSpinBox()
         self.spin_cfg_workers.setRange(1, 4)
         self.spin_cfg_workers.setValue(int(self.config.get("max_concurrent_downloads", 2)))
-        grid.addWidget(self.spin_cfg_workers, 1, 3)
+        grid.addWidget(self.spin_cfg_workers, 2, 3)
 
-        grid.addWidget(QLabel("Hiz Siniri (KB/s, 0 = Sinirsiz):"), 2, 0)
+        self.lbl_cfg_speed = QLabel("")
+        grid.addWidget(self.lbl_cfg_speed, 3, 0)
         self.spin_cfg_speed = QSpinBox()
         self.spin_cfg_speed.setRange(0, 500_000)
         self.spin_cfg_speed.setSingleStep(500)
         self.spin_cfg_speed.setValue(int(self.config.get("speed_limit_kbps", 0)))
-        grid.addWidget(self.spin_cfg_speed, 2, 1)
+        grid.addWidget(self.spin_cfg_speed, 3, 1)
 
-        grid.addWidget(QLabel("Proxy Sunucusu (Opsiyonel):"), 2, 2)
+        self.lbl_cfg_proxy = QLabel("")
+        grid.addWidget(self.lbl_cfg_proxy, 3, 2)
         self.input_cfg_proxy = QLineEdit(str(self.config.get("proxy_url", "")))
-        self.input_cfg_proxy.setPlaceholderText("http://127.0.0.1:8080 veya socks5://...")
-        grid.addWidget(self.input_cfg_proxy, 2, 3)
+        self.input_cfg_proxy.setPlaceholderText("http://127.0.0.1:8080 | socks5://...")
+        grid.addWidget(self.input_cfg_proxy, 3, 3)
 
-        grid.addWidget(QLabel("Cerez Dosyasi (cookies.txt):"), 3, 0)
+        self.lbl_cfg_cookies = QLabel("")
+        grid.addWidget(self.lbl_cfg_cookies, 4, 0)
         self.input_cfg_cookies = QLineEdit(str(self.config.get("cookies_file", "")))
-        self.input_cfg_cookies.setPlaceholderText("Oturum gerektiren acik akislar icin Netscape cookies.txt yolu")
-        grid.addWidget(self.input_cfg_cookies, 3, 1, 1, 2)
-        btn_pick_cookies = QPushButton("Dosya Sec")
-        btn_pick_cookies.clicked.connect(self._browse_cookies_file)
-        grid.addWidget(btn_pick_cookies, 3, 3)
+        self.input_cfg_cookies.setPlaceholderText("Netscape cookies.txt")
+        grid.addWidget(self.input_cfg_cookies, 4, 1, 1, 2)
+        self.btn_pick_cookies = QPushButton("")
+        self.btn_pick_cookies.clicked.connect(self._browse_cookies_file)
+        grid.addWidget(self.btn_pick_cookies, 4, 3)
 
-        self.chk_cfg_subfolders = QCheckBox("Medyalari otomatik kategori alt klasorlerine ayir (Videolar / Muzikler / Donusturulenler)")
+        self.chk_cfg_subfolders = QCheckBox("")
         self.chk_cfg_subfolders.setChecked(bool(self.config.get("organize_subfolders", True)))
-        grid.addWidget(self.chk_cfg_subfolders, 4, 0, 1, 4)
+        grid.addWidget(self.chk_cfg_subfolders, 5, 0, 1, 4)
 
-        self.chk_cfg_metadata = QCheckBox("Ses dosyalarina baslik ve sanatci ust verilerini (ID3 / Metadata) otomatik yaz")
+        self.chk_cfg_metadata = QCheckBox("")
         self.chk_cfg_metadata.setChecked(bool(self.config.get("embed_metadata", True)))
-        grid.addWidget(self.chk_cfg_metadata, 5, 0, 1, 4)
+        grid.addWidget(self.chk_cfg_metadata, 6, 0, 1, 4)
 
-        self.chk_cfg_clipboard = QCheckBox("Pano izleyiciyi etkinlestir (Kopyalanan medya baglantisini giris alanina otomatik aktar)")
+        self.chk_cfg_clipboard = QCheckBox("")
         self.chk_cfg_clipboard.setChecked(bool(self.config.get("clipboard_monitor", False)))
-        grid.addWidget(self.chk_cfg_clipboard, 6, 0, 1, 4)
+        grid.addWidget(self.chk_cfg_clipboard, 7, 0, 1, 4)
 
-        btn_save_cfg = QPushButton("Ayarlari Kaydet ve Uygula")
-        btn_save_cfg.setProperty("btnRole", "success")
-        btn_save_cfg.setMinimumHeight(38)
-        btn_save_cfg.clicked.connect(self.save_settings_ui)
-        grid.addWidget(btn_save_cfg, 7, 0, 1, 2)
+        self.btn_save_cfg = QPushButton("")
+        self.btn_save_cfg.setProperty("btnRole", "success")
+        self.btn_save_cfg.setMinimumHeight(38)
+        self.btn_save_cfg.clicked.connect(self.save_settings_ui)
+        grid.addWidget(self.btn_save_cfg, 8, 0, 1, 2)
 
         grid.setColumnStretch(1, 1)
         vbox.addWidget(cfg_card)
 
-        # System Diagnostics Card
         diag_card = QFrame()
         diag_card.setProperty("card", True)
         d_vbox = QVBoxLayout(diag_card)
-        d_vbox.setContentsMargins(16, 14, 16, 14)
+        d_vbox.setContentsMargins(16, 12, 16, 12)
         d_vbox.setSpacing(6)
 
-        d_hdr = QLabel("Sistem ve Gomulu Motor Tanilama")
-        d_hdr.setProperty("cardHeader", True)
-        d_vbox.addWidget(d_hdr)
+        self.lbl_card_diag = QLabel("")
+        self.lbl_card_diag.setProperty("cardHeader", True)
+        d_vbox.addWidget(self.lbl_card_diag)
 
         self.lbl_diag_info = QLabel("")
         self.lbl_diag_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.lbl_diag_info.setStyleSheet("color: #CBD5E1; font-family: Consolas, monospace; font-size: 12px;")
+        self.lbl_diag_info.setFont(QFont("Consolas", 10))
         self.lbl_diag_info.setWordWrap(True)
         d_vbox.addWidget(self.lbl_diag_info)
 
@@ -1524,37 +1684,33 @@ class MainWindow(QMainWindow):
         scroll.setWidget(page)
         return scroll
 
+    def _on_cfg_lang_changed(self, idx: int) -> None:
+        if self._updating_lang_combos or idx < 0:
+            return
+        code = self.combo_cfg_lang.itemData(idx)
+        if code:
+            self.apply_language(str(code))
+
     def _browse_download_dir(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
-            self,
-            "Indirme Klasorunu Sec",
-            self.input_cfg_dir.text().strip() or self.config.get("download_dir", ""),
+            self, "Folder", self.input_cfg_dir.text().strip() or self.config.get("download_dir", "")
         )
         if chosen:
             self.input_cfg_dir.setText(chosen)
 
     def _browse_cookies_file(self) -> None:
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "Netscape cookies.txt Dosyasi Sec",
-            "",
-            "Metin Dosyalari (*.txt);;Tum Dosyalar (*.*)",
-        )
+        chosen, _ = QFileDialog.getOpenFileName(self, "cookies.txt", "", "Text (*.txt);;All (*.*)")
         if chosen:
             self.input_cfg_cookies.setText(chosen)
 
     def save_settings_ui(self) -> None:
         dl_dir = self.input_cfg_dir.text().strip()
         if not dl_dir:
-            QMessageBox.warning(self, "Gecersiz Klasor", "Lutfen gecerli bir indirme klasoru yolu belirtin.")
             return
-        try:
-            Path(dl_dir).mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            QMessageBox.critical(self, "Klasor Hatasi", f"Belirtilen klasor olusturulamadi:\n{exc}")
-            return
+        Path(dl_dir).mkdir(parents=True, exist_ok=True)
 
-        tmpl_key = FILENAME_TEMPLATE_MAP.get(self.combo_cfg_template.currentText(), "title")
+        tmpl_idx = max(0, self.combo_cfg_template.currentIndex())
+        tmpl_key = TEMPLATE_CODES[tmpl_idx]
         workers = self.spin_cfg_workers.value()
 
         self.config.save_settings({
@@ -1567,26 +1723,185 @@ class MainWindow(QMainWindow):
             "organize_subfolders": self.chk_cfg_subfolders.isChecked(),
             "embed_metadata": self.chk_cfg_metadata.isChecked(),
             "clipboard_monitor": self.chk_cfg_clipboard.isChecked(),
+            "sponsorblock": self.chk_single_sponsorblock.isChecked(),
+            "embed_thumbnail": self.chk_single_thumb.isChecked(),
         })
         self.download_manager.update_concurrency(workers)
         self.refresh_diagnostics()
-        self.lbl_global_status.setText("Ayarlar kaydedildi ve etkinlestirildi.")
-        QMessageBox.information(self, "Ayarlar Kaydedildi", "Tum yapilandirma degisiklikleri basariyla kaydedildi.")
+        QMessageBox.information(self, self.t("msg_saved_title"), self.t("msg_saved_body"))
 
     def refresh_diagnostics(self) -> None:
         ff = get_ffmpeg_diagnostics()
-        ytdlp_ver = getattr(yt_dlp.version, "__version__", "Bilinmiyor")
-        storage_mode = "Tasinabilir Dizin (Portable)" if self.config.is_portable_storage() else "Kullanici Profili (Fallback)"
+        ytdlp_ver = getattr(yt_dlp.version, "__version__", "Unknown")
+        storage_mode = "Portable" if self.config.is_portable_storage() else "User Profile Fallback"
+        lang_label = SUPPORTED_LANGUAGES.get(self.i18n.lang, self.i18n.lang)
         lines = [
-            f"Uygulama Surumu   : {APP_NAME} v{APP_VERSION} (Native Qt6 C++ Masaustu Arayuzu)",
-            f"Depolama Modu     : {storage_mode}",
-            f"Yapilandirma Yolu : {self.config.data_dir}",
-            f"Indirme Klasoru   : {self.config.get('download_dir')}",
-            f"Cekirdek Motor    : yt-dlp {ytdlp_ver}",
-            f"FFmpeg Durumu     : {ff['available']} ({ff['version']})",
-            f"FFmpeg Dosya Yolu : {ff['path']}",
+            f"Application    : {APP_NAME} v{APP_VERSION} (Native Qt 6 C++ Widgets)",
+            f"Author         : {APP_AUTHOR} (Copyright (c) 2026 {APP_AUTHOR} - MIT License)",
+            f"Language       : {lang_label} ({self.i18n.lang.upper()})",
+            f"Storage Mode   : {storage_mode} ({self.config.data_dir})",
+            f"Download Dir   : {self.config.get('download_dir')}",
+            f"Stream Engine  : yt-dlp {ytdlp_ver}",
+            f"FFmpeg Engine  : {ff['version']}",
+            f"FFmpeg Binary  : {ff['path']}",
         ]
         self.lbl_diag_info.setText("\n".join(lines))
+
+    # ------------------------------------------------------------------
+    # Dynamic Live Retranslation Across All 9 Languages
+    # ------------------------------------------------------------------
+
+    def retranslate_ui(self) -> None:
+        nav_keys = ["nav_download", "nav_batch", "nav_audio", "nav_queue", "nav_settings"]
+        for idx, key in enumerate(nav_keys):
+            self.nav_buttons[idx].setText(f"  {self.t(key)}")
+
+        active_cnt = len([
+            t for t in self.download_manager.get_all_tasks()
+            if t.status in ("queued", "resolving", "downloading", "processing")
+        ])
+        self.lbl_active_badge.setText(self.t("active_tasks", count=active_cnt))
+        self.btn_open_dl_sidebar.setText(f"  {self.t('open_downloads')}")
+
+        self.lbl_global_status.setText(self.t("status_ready"))
+        self.btn_toggle_console.setText(f"  {self.t('tech_console')}")
+        self.btn_stop_all_footer.setText(f"  {self.t('stop_all')}")
+        self.btn_copy_log.setText(self.t("copy_log"))
+        self.btn_clear_log.setText(self.t("clear_log"))
+
+        # Page 1
+        self.lbl_p1_title.setText(self.t("p1_title"))
+        self.lbl_p1_desc.setText(self.t("p1_desc"))
+        self.lbl_source_url.setText(self.t("source_url"))
+        self.input_single_url.setPlaceholderText(self.t("url_placeholder"))
+        self.btn_paste_single.setText(self.t("btn_paste"))
+        self.btn_analyze.setText(f"  {self.t('btn_analyze')}")
+        if not self.lbl_thumb.pixmap() or self.lbl_thumb.pixmap().isNull():
+            self.lbl_thumb.setText(self.t("no_preview"))
+        self.lbl_meta_title.setText(self.t("meta_idle_title"))
+        self.lbl_meta_sub.setText(self.t("meta_idle_sub"))
+        self.lbl_meta_formats.setText(self.t("meta_formats_line", ext="--", dur="--:--", res="--"))
+
+        self.lbl_mode.setText(self.t("lbl_mode"))
+        self.combo_single_mode.setItemText(0, self.t("mode_video"))
+        self.combo_single_mode.setItemText(1, self.t("mode_audio"))
+
+        self.lbl_quality.setText(self.t("lbl_quality"))
+        for idx, qk in enumerate(QUALITY_I18N_KEYS):
+            self.combo_single_quality.setItemText(idx, self.t(qk))
+
+        self.lbl_container.setText(self.t("lbl_container"))
+        self.lbl_custom_name.setText(self.t("lbl_custom_name"))
+        self.input_single_filename.setPlaceholderText(self.t("ph_custom_name"))
+        self.lbl_clip_start.setText(self.t("lbl_clip_start"))
+        self.lbl_clip_end.setText(self.t("lbl_clip_end"))
+        self.chk_single_playlist.setText(self.t("chk_playlist"))
+        self.chk_single_subs.setText(self.t("chk_subtitles"))
+        self.chk_single_sponsorblock.setText(self.t("chk_sponsorblock"))
+        self.chk_single_thumb.setText(self.t("chk_embed_thumb"))
+        self.btn_enqueue_single.setText(f"  {self.t('btn_enqueue_main')}")
+
+        # Page 2
+        self.lbl_p2_title.setText(self.t("p2_title"))
+        self.lbl_p2_desc.setText(self.t("p2_desc"))
+        self.batch_tabs.setTabText(0, self.t("tab_multi_list"))
+        self.batch_tabs.setTabText(1, self.t("tab_param_seq"))
+        self.lbl_one_per_line.setText(self.t("lbl_one_per_line"))
+        self.btn_load_txt.setText(self.t("btn_load_txt"))
+        self.btn_paste_batch.setText(self.t("btn_paste_add"))
+        self.btn_clear_batch.setText(self.t("btn_clear"))
+        self.lbl_output_profile.setText(self.t("lbl_output_profile"))
+        self.btn_start_batch.setText(f"  {self.t('btn_enqueue_batch')}")
+        self.input_seq_url.setPlaceholderText(self.t("ph_seq_url"))
+        self.btn_parse_seq.setText(self.t("btn_parse_seq"))
+        self.lbl_col_name.setText(self.t("lbl_col_name"))
+        self.lbl_seq_status.setText(self.t("seq_idle"))
+        self.lbl_g_start.setText(self.t("lbl_g_start"))
+        self.lbl_i_start.setText(self.t("lbl_i_start"))
+        self.lbl_g_end.setText(self.t("lbl_g_end"))
+        self.lbl_i_end.setText(self.t("lbl_i_end"))
+        self.table_seq_preview.setHorizontalHeaderLabels([
+            self.t("col_index"), self.t("col_target_name"), self.t("col_target_url")
+        ])
+        self.btn_preview_seq.setText(self.t("btn_preview_seq"))
+        self.btn_enqueue_seq.setText(f"  {self.t('btn_enqueue_seq')}")
+
+        # Page 3
+        self.lbl_p3_title.setText(self.t("p3_title"))
+        self.lbl_p3_desc.setText(self.t("p3_desc"))
+        self.lbl_card_online_audio.setText(self.t("card_online_audio"))
+        self.lbl_audio_codec.setText(self.t("lbl_audio_codec"))
+        self.lbl_bitrate.setText(self.t("lbl_bitrate"))
+        self.chk_audio_playlist.setText(self.t("chk_playlist"))
+        self.btn_dl_audio.setText(f"  {self.t('btn_dl_audio')}")
+        self.lbl_card_offline_studio.setText(self.t("card_offline_studio"))
+        self.input_local_file.setPlaceholderText(self.t("ph_local_file"))
+        self.btn_pick_local.setText(self.t("btn_pick_file"))
+        self.lbl_studio_op.setText(self.t("lbl_studio_op"))
+        self.lbl_local_trim.setText(self.t("lbl_local_trim"))
+        self.btn_start_conv.setText(self.t("btn_run_studio"))
+        self.btn_cancel_conv.setText(self.t("btn_cancel"))
+        self.btn_reveal_conv.setText(self.t("btn_reveal_out"))
+        self.lbl_conv_status.setText(self.t("studio_idle"))
+
+        # Page 4
+        self.lbl_p4_title.setText(self.t("p4_title"))
+        self.lbl_p4_desc.setText(self.t("p4_desc"))
+        self.queue_tabs.setTabText(0, self.t("tab_active_queue"))
+        self.queue_tabs.setTabText(1, self.t("tab_history"))
+        self.btn_open_file.setText(self.t("btn_open_file"))
+        self.btn_reveal_file.setText(self.t("btn_reveal_folder"))
+        self.btn_retry_sel.setText(self.t("btn_retry"))
+        self.btn_cancel_sel.setText(self.t("btn_stop_sel"))
+        self.btn_clear_done.setText(self.t("btn_clear_done"))
+        self.lbl_after_done.setText(self.t("lbl_after_done"))
+        for idx, pk in enumerate(POST_ACTION_I18N_KEYS):
+            self.combo_post_action.setItemText(idx, self.t(pk))
+
+        self.table_queue.setHorizontalHeaderLabels([
+            self.t("col_title"),
+            self.t("col_format"),
+            self.t("col_progress"),
+            self.t("col_speed"),
+            self.t("col_size"),
+            self.t("col_eta"),
+            self.t("col_status"),
+        ])
+        for row_idx in range(self.table_queue.rowCount()):
+            scell = self.table_queue.item(row_idx, 6)
+            if scell and scell.data(Qt.ItemDataRole.UserRole):
+                scell.setText(self._translate_status(str(scell.data(Qt.ItemDataRole.UserRole))))
+
+        self.btn_h_open.setText(self.t("btn_open_file"))
+        self.btn_h_reveal.setText(self.t("btn_reveal_folder"))
+        self.btn_export_csv.setText(self.t("btn_export_csv"))
+        self.btn_h_clear.setText(self.t("btn_clear_hist"))
+        self.table_history.setHorizontalHeaderLabels([
+            self.t("col_date"), self.t("col_title"), self.t("col_format"), self.t("col_path")
+        ])
+
+        # Page 5
+        self.lbl_p5_title.setText(self.t("p5_title"))
+        self.lbl_p5_desc.setText(self.t("p5_desc"))
+        self.lbl_cfg_lang.setText(self.t("lbl_language"))
+        self.lbl_cfg_theme.setText(self.t("lbl_theme"))
+        self.combo_cfg_theme.setItemText(0, self.t("theme_dark"))
+        self.combo_cfg_theme.setItemText(1, self.t("theme_light"))
+        self.lbl_cfg_dir.setText(self.t("lbl_dl_dir"))
+        self.btn_browse_dir.setText(self.t("btn_browse"))
+        self.lbl_cfg_tmpl.setText(self.t("lbl_name_tmpl"))
+        for idx, tk in enumerate(TEMPLATE_I18N_KEYS):
+            self.combo_cfg_template.setItemText(idx, self.t(tk))
+        self.lbl_cfg_workers.setText(self.t("lbl_workers"))
+        self.lbl_cfg_speed.setText(self.t("lbl_speed_cap"))
+        self.lbl_cfg_proxy.setText(self.t("lbl_proxy"))
+        self.lbl_cfg_cookies.setText(self.t("lbl_cookies"))
+        self.btn_pick_cookies.setText(self.t("btn_pick_file"))
+        self.chk_cfg_subfolders.setText(self.t("chk_subfolders"))
+        self.chk_cfg_metadata.setText(self.t("chk_metadata"))
+        self.chk_cfg_clipboard.setText(self.t("chk_clipboard"))
+        self.btn_save_cfg.setText(self.t("btn_save_settings"))
+        self.lbl_card_diag.setText(self.t("card_diagnostics"))
 
     # ------------------------------------------------------------------
     # General Helpers & Lifecycle
@@ -1605,8 +1920,8 @@ class MainWindow(QMainWindow):
         if self.download_manager.has_active_tasks():
             ans = QMessageBox.question(
                 self,
-                "Aktif Indirmeler Mevcut",
-                "Devam eden indirme islemleri var. Tumunu durdurup cikmak istiyor musunuz?",
+                self.t("msg_exit_active_title"),
+                self.t("msg_exit_active_body"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

@@ -1,9 +1,11 @@
 """
 Portable configuration and download history management.
-Stores settings next to the executable in portable mode, with fallback to
-LOCALAPPDATA only when the executable directory is read-only.
+Copyright (c) 2026 Wumpus
 """
 
+from __future__ import annotations
+
+import csv
 import json
 import os
 import sys
@@ -14,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from streamvault import APP_NAME
+from streamvault.i18n import SUPPORTED_LANGUAGES, detect_default_language
 
 
 def get_app_base_dir() -> Path:
@@ -66,6 +69,8 @@ def get_default_download_dir() -> str:
 
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
+    "language": "",
+    "theme": "dark",
     "download_dir": "",
     "organize_subfolders": True,
     "max_concurrent_downloads": 2,
@@ -74,7 +79,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "cookies_file": "",
     "clipboard_monitor": False,
     "embed_metadata": True,
-    "embed_thumbnail": False,
+    "embed_thumbnail": True,
+    "sponsorblock": False,
+    "post_queue_action": "none",
     "default_video_container": "mp4",
     "default_audio_codec": "mp3",
     "default_audio_bitrate": "192",
@@ -101,6 +108,8 @@ class ConfigManager:
 
     def load_settings(self) -> Dict[str, Any]:
         merged = dict(DEFAULT_SETTINGS)
+        if not merged["language"]:
+            merged["language"] = detect_default_language()
         if not merged["download_dir"]:
             merged["download_dir"] = get_default_download_dir()
 
@@ -112,6 +121,10 @@ class ConfigManager:
             except Exception:
                 pass
 
+        if merged.get("language") not in SUPPORTED_LANGUAGES:
+            merged["language"] = detect_default_language()
+        if merged.get("theme") not in ("dark", "light"):
+            merged["theme"] = "dark"
         if not merged.get("download_dir"):
             merged["download_dir"] = get_default_download_dir()
 
@@ -157,7 +170,7 @@ class ConfigManager:
         source_url: str,
         output_path: str,
         media_type: str,
-        status: str = "Tamamlandi",
+        status: str = "completed",
     ) -> None:
         with self._io_lock:
             self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -171,13 +184,32 @@ class ConfigManager:
                 "status": status,
             }
             items.insert(0, record)
-            items = items[:300]
+            items = items[:400]
             tmp_path = self.history_path.with_name(f"history.{uuid.uuid4().hex[:8]}.tmp")
             tmp_path.write_text(
                 json.dumps(items, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
             tmp_path.replace(self.history_path)
+
+    def export_history_csv(self, csv_path: str) -> int:
+        """Export archive history records to a UTF-8 CSV file. Returns exported count."""
+        records = self.load_history()
+        target = Path(csv_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["Timestamp", "Title", "Format", "Output_Path", "Source_URL", "Status"])
+            for rec in records:
+                writer.writerow([
+                    rec.get("timestamp", ""),
+                    rec.get("title", ""),
+                    rec.get("media_type", ""),
+                    rec.get("output_path", ""),
+                    rec.get("url", ""),
+                    rec.get("status", ""),
+                ])
+        return len(records)
 
     def clear_history(self) -> None:
         with self._io_lock:

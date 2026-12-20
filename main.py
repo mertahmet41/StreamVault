@@ -1,6 +1,6 @@
 """
 StreamVault - Primary Application Entry Point.
-Launches the native Qt6 desktop interface by default, or optional CLI / self-test modes.
+Copyright (c) 2026 Wumpus
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 def _ensure_safe_std_streams() -> None:
     """
     In PyInstaller --windowed (--noconsole) builds on Windows, sys.stdout and sys.stderr
-    are None. Libraries attempting to write or reconfigure them will crash unless guarded.
+    are None. Guard against NoneType stream crashes.
     """
     if sys.stdout is None:
         sys.stdout = io.StringIO()
@@ -35,27 +35,38 @@ def _ensure_safe_std_streams() -> None:
 
 
 def _run_self_test(report_file: str = "") -> int:
-    """Automated headless UI and bundled engine verification for portable builds."""
+    """Automated headless UI, 9-language localization, theme, and engine verification."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import yt_dlp
     from PySide6.QtWidgets import QApplication
 
-    from streamvault import APP_NAME, APP_VERSION
+    from streamvault import APP_AUTHOR, APP_NAME, APP_VERSION
     from streamvault.config import ConfigManager
     from streamvault.ffmpeg_manager import get_ffmpeg_diagnostics
+    from streamvault.i18n import SUPPORTED_LANGUAGES
     from streamvault.ui.main_window import MainWindow
 
     app = QApplication(sys.argv)
     cfg = ConfigManager()
     win = MainWindow(config=cfg)
+
     for page_idx in range(win.pages.count()):
         win._switch_page(page_idx)
+
+    for lang_code in SUPPORTED_LANGUAGES:
+        win.apply_language(lang_code)
+
+    win.apply_theme("light")
+    win.apply_theme("dark")
+    win.apply_language("tr")
 
     ff = get_ffmpeg_diagnostics()
     payload = {
         "app": APP_NAME,
         "version": APP_VERSION,
+        "author": APP_AUTHOR,
         "pages": win.pages.count(),
+        "languages_verified": list(SUPPORTED_LANGUAGES.keys()),
         "portable_storage": cfg.is_portable_storage(),
         "ytdlp_version": getattr(yt_dlp.version, "__version__", ""),
         "ffmpeg_available": ff["available"],
@@ -77,8 +88,8 @@ def main() -> int:
     _ensure_safe_std_streams()
 
     if "--version" in sys.argv:
-        from streamvault import APP_NAME, APP_VERSION
-        print(f"{APP_NAME} v{APP_VERSION}")
+        from streamvault import APP_AUTHOR, APP_NAME, APP_VERSION
+        print(f"{APP_NAME} v{APP_VERSION} ({APP_AUTHOR})")
         return 0
 
     if "--self-test" in sys.argv:

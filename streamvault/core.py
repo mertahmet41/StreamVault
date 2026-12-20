@@ -2,6 +2,7 @@
 Core media acquisition, metadata analysis, URL sequence expansion,
 and multi-threaded download queue engine for StreamVault.
 Operates natively without any background web browser or WebView dependency.
+Copyright (c) 2026 Wumpus
 """
 
 from __future__ import annotations
@@ -508,7 +509,7 @@ def analyze_media_url(url: str, cookies_file: str = "", proxy_url: str = "") -> 
 @dataclasses.dataclass
 class DownloadTask:
     url: str
-    title: str = "Baglanti Bekleniyor"
+    title: str = "Queued Media"
     mode: str = "video"               # "video" or "audio"
     quality: str = "best"             # "best", "2160", "1440", "1080", "720", "480", "360"
     container: str = "mp4"            # "mp4", "mkv", "webm"
@@ -519,13 +520,15 @@ class DownloadTask:
     custom_filename: str = ""
     allow_playlist: bool = False
     subtitles: bool = False
+    sponsorblock: bool = False
+    embed_thumbnail: bool = False
     clip_start: str = ""
     clip_end: str = ""
     referer_url: str = ""
 
     # Runtime state managed by DownloadManager
     task_id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex[:10])
-    status: str = "Bekliyor"
+    status: str = "queued"
     progress: float = 0.0
     speed_text: str = "--"
     eta_text: str = "--"
@@ -611,7 +614,7 @@ class DownloadManager:
     def has_active_tasks(self) -> bool:
         with self._lock:
             return any(
-                t.status in ("Bekliyor", "Cozumleniyor", "Indiriliyor", "Isleniyor")
+                t.status in ("queued", "resolving", "downloading", "processing")
                 for t in self._tasks.values()
             )
 
@@ -633,15 +636,16 @@ class DownloadManager:
                         audio_codec=task.audio_codec,
                         audio_bitrate=task.audio_bitrate,
                         output_dir=task.output_dir,
-                        subfolder=task.subfolder or "Muzikler",
+                        subfolder=task.subfolder or "Music",
                         custom_filename=sanitize_filename(display_title),
+                        embed_thumbnail=task.embed_thumbnail,
                     )
                     created.extend(self.enqueue(cloned))
                 return created
             elif len(resolved_pairs) == 1:
                 display_title, search_query = resolved_pairs[0]
                 task.url = search_query
-                if task.title in ("Baglanti Bekleniyor", raw_url):
+                if task.title in ("Queued Media", "Baglanti Bekleniyor", raw_url):
                     task.title = display_title
 
         with self._lock:
@@ -663,21 +667,21 @@ class DownloadManager:
                 proc.terminate()
             except Exception:
                 pass
-        if task.status in ("Bekliyor", "Cozumleniyor", "Indiriliyor", "Isleniyor"):
-            task.status = "Iptal Ediliyor"
+        if task.status in ("queued", "resolving", "downloading", "processing"):
+            task.status = "cancelling"
             self._emit_update(task)
 
     def cancel_all(self) -> None:
         for task in self.get_all_tasks():
-            if task.status in ("Bekliyor", "Cozumleniyor", "Indiriliyor", "Isleniyor"):
+            if task.status in ("queued", "resolving", "downloading", "processing"):
                 self.cancel_task(task.task_id)
 
     def retry_task(self, task_id: str) -> None:
         task = self.get_task(task_id)
-        if not task or task.status not in ("Hata", "Iptal Edildi"):
+        if not task or task.status not in ("error", "cancelled"):
             return
         task.cancel_event.clear()
-        task.status = "Bekliyor"
+        task.status = "queued"
         task.progress = 0.0
         task.speed_text = "--"
         task.eta_text = "--"
@@ -691,7 +695,7 @@ class DownloadManager:
                 tid
                 for tid in self._task_order
                 if tid in self._tasks
-                and self._tasks[tid].status not in ("Tamamlandi", "Iptal Edildi", "Hata")
+                and self._tasks[tid].status not in ("completed", "cancelled", "error")
             ]
             removed = set(self._task_order) - set(keep_ids)
             for rid in removed:
@@ -702,9 +706,9 @@ class DownloadManager:
         base = Path(task.output_dir or self.config.get("download_dir"))
         organize = bool(self.config.get("organize_subfolders", True))
         if task.subfolder:
-            target = base / sanitize_filename(task.subfolder, "Medya")
+            target = base / sanitize_filename(task.subfolder, "Media")
         elif organize:
-            category = "Muzikler" if task.mode == "audio" else "Videolar"
+            category = "Music" if task.mode == "audio" else "Videos"
             target = base / category
         else:
             target = base
@@ -771,7 +775,7 @@ class DownloadManager:
 
         cmd.append(str(temp_out))
 
-        task.status = "Isleniyor"
+        task.status = "processing"
         task.speed_text = "FFmpeg"
         task.eta_text = "--"
         self._emit_update(task)
@@ -827,7 +831,7 @@ class DownloadManager:
             cmd.extend(["-to", task.clip_end])
         cmd.extend(["-i", str(video_file), "-c", "copy", "-movflags", "+faststart", str(trimmed)])
 
-        task.status = "Isleniyor"
+        task.status = "processing"
         self._emit_update(task)
         proc = subprocess.Popen(
             cmd,
@@ -864,11 +868,11 @@ class DownloadManager:
             st = d.get("status")
             info_dict = d.get("info_dict") or {}
             live_title = info_dict.get("title")
-            if live_title and task.title in ("Baglanti Bekleniyor", task.url):
+            if live_title and task.title in ("Queued Media", "Baglanti Bekleniyor", task.url):
                 task.title = str(live_title)
 
             if st == "downloading":
-                task.status = "Indiriliyor"
+                task.status = "downloading"
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 done = d.get("downloaded_bytes") or 0
                 spd = d.get("speed")
@@ -894,7 +898,7 @@ class DownloadManager:
                 if fn:
                     downloaded_files.append(Path(fn))
                 task.progress = 0.98
-                task.status = "Isleniyor"
+                task.status = "processing"
                 self._emit_update(task)
 
         ydl_opts: Dict[str, Any] = {
@@ -937,7 +941,18 @@ class DownloadManager:
 
         if task.subtitles and task.mode == "video":
             ydl_opts["writesubtitles"] = True
-            ydl_opts["subtitleslangs"] = ["tr", "en"]
+            ydl_opts["subtitleslangs"] = ["tr", "en", "de", "es", "fr"]
+
+        if task.sponsorblock and ffmpeg_exe:
+            sb_cats = ["sponsor", "selfpromo", "interaction"]
+            ydl_opts["postprocessors"] = [
+                {"key": "SponsorBlock", "categories": sb_cats, "when": "after_filter"},
+                {
+                    "key": "ModifyChapters",
+                    "remove_sponsor_segments": set(sb_cats),
+                    "force_keyframes": False,
+                },
+            ]
 
         if task.mode == "audio":
             ydl_opts["format"] = "bestaudio/best"
@@ -1017,6 +1032,8 @@ class DownloadManager:
                             meta_title=meta_title,
                             meta_artist=meta_artist,
                         )
+                        if task.embed_thumbnail:
+                            self._embed_audio_cover_art(converted, entry.get("thumbnail"))
                         final_outputs.append(converted)
                     elif task.mode == "video" and ffmpeg_exe and (task.clip_start or task.clip_end):
                         trimmed = self._trim_video_clip_with_ffmpeg(task, ffmpeg_exe, candidate_path)
@@ -1037,19 +1054,59 @@ class DownloadManager:
         task.size_text = format_bytes(last_file.stat().st_size)
         return str(last_file)
 
+    def _embed_audio_cover_art(self, audio_path: Path, thumb_url: Optional[str]) -> None:
+        """Embed cover artwork into MP3, FLAC, or M4A audio files using pure-Python Mutagen."""
+        if not thumb_url or not isinstance(thumb_url, str) or not thumb_url.startswith(("http://", "https://")):
+            return
+        try:
+            req = urllib.request.Request(thumb_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=6, context=_build_ssl_context()) as resp:
+                img_bytes = resp.read(2_500_000)
+                mime = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip() or "image/jpeg"
+            if not img_bytes:
+                return
+
+            ext = audio_path.suffix.lower()
+            if ext == ".mp3":
+                from mutagen.id3 import APIC, ID3
+                from mutagen.mp3 import MP3
+                audio = MP3(str(audio_path), ID3=ID3)
+                if audio.tags is None:
+                    audio.add_tags()
+                assert audio.tags is not None
+                audio.tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=img_bytes))
+                audio.save(v2_version=3)
+            elif ext == ".flac":
+                from mutagen.flac import FLAC, Picture
+                audio_f = FLAC(str(audio_path))
+                pic = Picture()
+                pic.type = 3
+                pic.mime = mime
+                pic.data = img_bytes
+                audio_f.add_picture(pic)
+                audio_f.save()
+            elif ext == ".m4a":
+                from mutagen.mp4 import MP4, MP4Cover
+                audio_m = MP4(str(audio_path))
+                fmt = MP4Cover.FORMAT_PNG if "png" in mime.lower() else MP4Cover.FORMAT_JPEG
+                audio_m["covr"] = [MP4Cover(img_bytes, imageformat=fmt)]
+                audio_m.save()
+        except Exception:
+            pass
+
     def _execute_task(self, task: DownloadTask) -> None:
         if task.cancel_event.is_set():
-            task.status = "Iptal Edildi"
+            task.status = "cancelled"
             self._emit_update(task)
             return
 
-        task.status = "Cozumleniyor"
+        task.status = "resolving"
         task.progress = 0.02
         self._emit_update(task)
 
         ffmpeg_exe = resolve_ffmpeg_path()
         target_dir = self._resolve_target_dir(task)
-        self._emit_log(f"[KUYRUK] Baslatiliyor ({task.mode.upper()}): {task.url}")
+        self._emit_log(f"[QUEUE] Starting ({task.mode.upper()}): {task.url}")
 
         try:
             if task.clip_start:
@@ -1063,8 +1120,7 @@ class DownloadManager:
                 raise
             except Exception as primary_err:
                 if task.cancel_event.is_set():
-                    raise DownloadCancelledError("Kullanici tarafindan iptal edildi.")
-                # Attempt pure-HTTP direct stream discovery fallback if generic webpage failed
+                    raise DownloadCancelledError("Cancelled by user.")
                 direct_stream = None
                 if task.url.startswith(("http://", "https://")) and not any(
                     host in task.url.lower()
@@ -1073,7 +1129,7 @@ class DownloadManager:
                     direct_stream = discover_direct_media_url(task.url)
 
                 if direct_stream and direct_stream != task.url:
-                    self._emit_log(f"[AKIS] Dogrudan medya akisi bulundu: {direct_stream}")
+                    self._emit_log(f"[STREAM] Direct media stream discovered: {direct_stream}")
                     task.referer_url = task.url
                     final_path = self._run_single_download(task, direct_stream, target_dir, ffmpeg_exe)
                 else:
@@ -1081,7 +1137,7 @@ class DownloadManager:
 
             task.output_path = final_path
             task.progress = 1.0
-            task.status = "Tamamlandi"
+            task.status = "completed"
             task.speed_text = "--"
             task.eta_text = "00:00"
 
@@ -1091,25 +1147,24 @@ class DownloadManager:
                 source_url=task.url,
                 output_path=final_path,
                 media_type=media_badge,
-                status="Tamamlandi",
+                status="completed",
             )
             self._emit_update(task)
-            self._emit_log(f"[TAMAMLANDI] {task.title} -> {final_path}")
+            self._emit_log(f"[COMPLETED] {task.title} -> {final_path}")
 
         except DownloadCancelledError:
-            task.status = "Iptal Edildi"
+            task.status = "cancelled"
             task.speed_text = "--"
             task.eta_text = "--"
             self._emit_update(task)
-            self._emit_log(f"[IPTAL] Indirme durduruldu: {task.title}")
+            self._emit_log(f"[CANCELLED] {task.title}")
 
         except Exception as exc:
             err_msg = str(exc).strip()
-            # Clean ANSI color sequences if yt-dlp emitted any
             err_msg = re.sub(r"\x1b\[[0-9;]*m", "", err_msg)
-            task.status = "Hata"
+            task.status = "error"
             task.error_message = err_msg
             task.speed_text = "--"
             task.eta_text = "--"
             self._emit_update(task)
-            self._emit_log(f"[HATA] {task.title}: {err_msg}")
+            self._emit_log(f"[ERROR] {task.title}: {err_msg}")

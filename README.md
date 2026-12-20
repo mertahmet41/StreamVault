@@ -1,85 +1,111 @@
 # StreamVault
 
+**Language / Dil:** **English** | **[Türkçe (README_TR.md)](README_TR.md)**
+
 [![Release](https://img.shields.io/github/v/release/mertahmet41/StreamVault?label=Release&color=0284c7)](https://github.com/mertahmet41/StreamVault/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20Portable-0f172a)](https://github.com/mertahmet41/StreamVault/releases/latest)
-[![Framework](https://img.shields.io/badge/UI-Native%20Qt%206%20(C%2B%2B%20Widgets)-0369a1)](#mimari-yapi)
+[![Framework](https://img.shields.io/badge/UI-Native%20Qt%206%20(C%2B%2B%20Widgets)-0369a1)](#architecture)
+[![Languages](https://img.shields.io/badge/Languages-9%20Built--in-0284c7)](#multi-language-interface)
 [![License](https://img.shields.io/badge/License-MIT-059669)](LICENSE)
 
-**StreamVault**, Windows masaustu ortamlari icin gelistirilmis, kurulum gerektirmeyen (portable), yerel Qt 6 C++ arayuzune sahip profesyonel bir medya indirme, ses ayristirma ve cevrimdisi format donusturme uygulamasidir.
+**StreamVault** is a standalone, portable, native Windows desktop application for high-speed media downloading, audio extraction, and offline FFmpeg media engineering, developed by **Wumpus**.
 
-Uygulama tamamen yerel masaustu bilesenleriyle calisir; Electron, WebView, yerel web sunucusu veya arka planda calisan herhangi bir gizli tarayici motoru icermez. Tum medya birlestirme ve ses kodlama araclari tek dosya calistirilabilir paket icerisinde gomulu olarak sunulur.
-
----
-
-## Temel Ozellikler
-
-- **Gercek Yerel Masaustu Arayuzu (Qt 6):** Yuksek DPI ekranlarla tam uyumlu, vektor grafik simgelere sahip, dusuk bellek tuketimli ve hizli acilan karanlik studyo arayuzu.
-- **Sifir Dis Bagimlilik ve Tam Tasinabilirlik:** Python, harici FFmpeg veya ek sistem kutuphanesi kurulumu gerektirmez. `StreamVault.exe` tek basina calisir; yapilandirma ve indirme gecmisini kendi dizinindeki `StreamVault_Data/` klasorunde tasinabilir olarak tutar.
-- **Medya Analiz ve Onizleme Motoru:** Indirme baslamadan once kaynak basligini, yayinci bilgisini, sureyi, desteklenen cozunurlukleri ve kucuk onizleme gorselini sorgular.
-- **Esnek Video ve Ses Profilleri:**
-  - Video: Otomatik En Iyi Kalite, 2160p (4K), 1440p (2K), 1080p, 720p, 480p, 360p cozunurluk secenekleri; `MP4`, `MKV` ve `WEBM` kapsayici destegi.
-  - Ses: `MP3` (320 / 256 / 192 / 128 kbps), `FLAC`, `WAV`, `M4A` ve `OPUS` cikti profilleri; otomatik ID3 baslik ve sanatci ust veri yazimi.
-- **Zaman Araligi (Kesit) Isleme:** Uzun video veya ses kaynaklarinin tamami yerine yalnizca belirlenen baslangic ve bitis zaman damgalari arasindaki bolumu indirme ve kesme.
-- **Toplu Liste ve Parametrik URL Serisi:** `.txt` dosyasindan veya panodan toplu baglanti aktarma; ardisik numarali medya adreslerinden otomatik URL serisi uretme ve indirme oncesi tabloda onizleme.
-- **Spotify Ust Veri Cozumleyici:** Spotify parca, album ve calma listesi baglantilarini sanatci ve eser bilgisiyle cozumleyerek eslesen ses akislarini toplu halde indirme.
-- **Cevrimdisi Yerel Medya Donusturucu:** Internet baglantisi gerektirmeden diskteki mevcut video ve ses dosyalarini yerlesik FFmpeg motoruyla donusturme.
-- **Cok Is Parcacikli Kuyruk Yoneticisi:** 1 ile 4 arasinda ayarlanabilir eszamanli indirme motoru, anlik hiz/boyut/sure takibi, aninda islem iptali, hata durumunda yeniden deneme ve kalici indirme gecmisi.
+Built exclusively on **Qt 6 (C++ Widgets)**, StreamVault runs with low memory overhead and zero background web views, zero Electron layers, zero local web servers, and zero headless browsers. All stream extraction, signature solving, and static FFmpeg media engines are embedded directly inside the single portable executable.
 
 ---
 
-## Hizli Baslangic (Tasinabilir EXE)
+## Key Features
 
-Herhangi bir kurulum yapmadan dogrudan calistirmak icin en guncel surumu indirin:
-
-- **[StreamVault.exe Indir (En Son Surum)](https://github.com/mertahmet41/StreamVault/releases/latest)**
-
-Indirdiginiz `StreamVault.exe` dosyasini istediginiz bir klasore tasiyip cift tiklayarak baslatabilirsiniz.
+- **True Native Qt 6 Desktop Interface:** High-DPI vector icon rendering (`QPainter`), instant startup, drag-and-drop file/URL handling, and switchable **Studio Dark** and **Professional Light** themes.
+- **Zero External Dependencies & True Portability:** Requires no Python or external FFmpeg installation. `StreamVault.exe` runs out of the box from any folder or USB drive and stores settings and history locally inside `StreamVault_Data/`.
+- **9 Built-in Interface Languages (Live Switching):** Switch instantly without restarting between **English**, **Turkish (Türkçe)**, **German (Deutsch)**, **Spanish (Español)**, **French (Français)**, **Portuguese (Português)**, **Russian (Русский)**, **Simplified Chinese (简体中文)**, and **Japanese (日本語)**.
+- **Media Metadata & Thumbnail Analyzer:** Inspect media title, channel/uploader, duration, available resolutions, playlist item count, and thumbnail preview prior to downloading.
+- **Flexible Video, Audio & SponsorBlock Pipeline:**
+  - **Video:** Best Quality (Auto), 2160p (4K), 1440p (2K), 1080p, 720p, 480p, 360p in `MP4`, `MKV`, or `WEBM` containers.
+  - **Audio:** `MP3` (320 / 256 / 192 / 128 kbps), `FLAC` (lossless), `WAV`, `M4A`, and `OPUS` with automatic ID3 title/artist metadata and embedded cover artwork.
+  - **SponsorBlock & Clip Trimming:** Automatically strip sponsor/intro/self-promo segments via SponsorBlock, or download only a specific `HH:MM:SS` start-to-end clip range.
+- **Batch Queue & Parametric URL Series Generator:** Import `.txt` link lists, monitor clipboard links, or automatically expand numbered URL patterns (`module-01/lesson-01.mp4`, `s01e01`, `[01-12]`) with an interactive preview table.
+- **Spotify Collection Resolver:** Resolve single Spotify tracks, full albums, and playlists into artist-matched high-bitrate audio downloads.
+- **Offline Local FFmpeg Studio Toolbox:** Process local media files without internet connectivity:
+  - Format conversion & lossless container remuxing (`MKV <-> MP4`, video to `MP3`/`FLAC`/`WAV`/`M4A`/`OPUS`)
+  - Video size compression (`H.264 CRF 25` balanced & `Compact 720p CRF 28`)
+  - Broadcast loudness normalization (`EBU R128 loudnorm` for audio and video)
+  - Audio track removal (`Mute Video`), animated `GIF` preview generation, and local timestamp cutting.
+- **Multi-Threaded Queue & Automation:** Configurable 1-4 concurrent workers, bandwidth speed limiter, `cookies.txt` & proxy support, CSV history export, and post-queue completion actions (open folder, play notification chime, or auto-exit).
 
 ---
 
-## Mimari Yapi
+## Quick Start (Portable EXE)
+
+Download the latest standalone portable executable from GitHub Releases:
+
+- **[Download StreamVault.exe (Latest Release)](https://github.com/mertahmet41/StreamVault/releases/latest)**
+
+Place `StreamVault.exe` in any writable folder and double-click to launch.
+
+---
+
+## Multi-Language Interface
+
+StreamVault includes complete native localization for 9 languages, selectable directly from the sidebar or Settings panel:
+
+| Code | Language | Native Label |
+| :--- | :--- | :--- |
+| `en` | English | English |
+| `tr` | Turkish | Türkçe |
+| `de` | German | Deutsch |
+| `es` | Spanish | Español |
+| `fr` | French | Français |
+| `pt` | Portuguese | Português |
+| `ru` | Russian | Русский |
+| `zh` | Simplified Chinese | 简体中文 |
+| `ja` | Japanese | 日本語 |
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph DesktopUI ["Yerel Qt 6 Masaustu Katmani"]
-        Studio["Medya Analiz Studyosu"]
-        Batch["Toplu ve Parametrik Seri"]
-        Audio["Ses ve Yerel Donusturucu"]
-        Queue["Coklu Gorev Kuyrugu"]
-        Settings["Tasinabilir Ayarlar"]
+    subgraph NativeUI ["Qt 6 Native Desktop Layer (9 Languages | Dark & Light)"]
+        Studio["Download Studio & Analyzer"]
+        Batch["Batch & Parametric Series"]
+        Toolbox["Audio & Offline FFmpeg Toolbox"]
+        Queue["Concurrent Queue & CSV History"]
+        ConfigUI["Portable Settings & Diagnostics"]
     end
 
-    subgraph Engine ["Arka Plan Is Parcacigi Havuzu"]
-        Analyzer["Ust Veri ve Onizleme Cozumleyici"]
-        Transfer["yt-dlp + QuickJS Akis Motoru"]
-        Transcoder["Gomulu Statik FFmpeg Isleyici"]
+    subgraph CoreEngine ["Background Worker Pool"]
+        Meta["Metadata, Thumbnail & Spotify Resolver"]
+        Stream["yt-dlp + QuickJS + SponsorBlock"]
+        FFmpeg["Embedded Static FFmpeg Processor"]
     end
 
-    subgraph Storage ["Tasinabilir Dosya Sistemi"]
-        Config["StreamVault_Data / settings.json & history.json"]
-        Output["Downloads / Videolar & Muzikler"]
+    subgraph PortableFS ["Portable File System"]
+        DataDir["StreamVault_Data / settings.json & history.json"]
+        OutDir["Downloads / Videos, Music & Processed"]
     end
 
-    Studio --> Analyzer
+    Studio --> Meta
     Studio --> Queue
     Batch --> Queue
-    Audio --> Queue
-    Audio --> Transcoder
-    Queue --> Transfer
-    Transfer --> Transcoder
-    Transcoder --> Output
-    Settings --> Config
+    Toolbox --> Queue
+    Toolbox --> FFmpeg
+    Queue --> Stream
+    Stream --> FFmpeg
+    FFmpeg --> OutDir
+    ConfigUI --> DataDir
 ```
 
 ---
 
-## Kaynak Koddan Calistirma ve Derleme
+## Running and Building from Source
 
-### Gereksinimler
-- Python 3.10 veya uzeri (64-bit)
+### Prerequisites
+- Python 3.10+ (64-bit)
 - Windows 10 / 11 (x64)
 
-### Gelistirici Ortami Kurulumu
+### Development Setup
 
 ```powershell
 git clone https://github.com/mertahmet41/StreamVault.git
@@ -92,39 +118,40 @@ pip install -r requirements.txt
 python main.py
 ```
 
-### Birim Testlerini Calistirma
+### Automated Test Suite
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-### Tek Dosya Tasinabilir EXE Derleme
-
-Statik FFmpeg motorunu, SSL sertifikalarini ve uygulama ikonunu iceren bagimsiz `dist/StreamVault.exe` paketini uretmek icin:
+### Compiling the Standalone Portable Executable
 
 ```powershell
 pip install pyinstaller pillow
 python build_portable.py
 ```
 
----
-
-## Dokumantasyon
-
-- Detayli kullanim ve komut satiri parametreleri: [docs/KULLANIM.md](docs/KULLANIM.md)
-- Surum notlari ve teknik degisiklik gunlugu: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+The standalone `StreamVault.exe` binary (with embedded static FFmpeg, SSL certificates, and multi-size application icon) is emitted to `dist/StreamVault.exe`.
 
 ---
 
-## Yasal Bilgilendirme ve Lisans
+## Documentation
 
-StreamVault, kullanicilarin erisim hakkina sahip olduklari acik medya akislarini arsivlemeleri ve yerel medya dosyalarini donusturmeleri amaciyla gelistirilmistir. DRM (Dijital Haklar Yonetimi) korumali iceriklerin cozulmesini veya telif hakki ihlallerini desteklemez; indirilen iceriklerin kullanim sorumlulugu tamamen kullaniciya aittir.
-
-Bu proje [MIT Lisansi](LICENSE) kosullari altinda lisanslanmistir.
+- English Usage & CLI Reference: [docs/USAGE.md](docs/USAGE.md)
+- Turkish Usage Guide (Türkçe Kullanım Kılavuzu): [docs/KULLANIM.md](docs/KULLANIM.md)
+- Release History & Changelog: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 ---
 
-## Gelistirici
+## Legal Notice & License
 
-- **Gelistirici:** Ahmet Mert Celik
+StreamVault is designed for archiving publicly accessible media streams to which the user holds access rights and for processing local media files. It does not circumvent Digital Rights Management (DRM) protection. Users are solely responsible for complying with applicable copyright laws and terms of service.
+
+Licensed under the [MIT License](LICENSE). Copyright (c) 2026 **Wumpus**.
+
+---
+
+## Author
+
+- **Author:** Wumpus
 - **GitHub:** [github.com/mertahmet41](https://github.com/mertahmet41)

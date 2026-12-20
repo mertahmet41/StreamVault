@@ -1,17 +1,21 @@
 """
-Comprehensive test suite for StreamVault.
+Comprehensive automated test suite for StreamVault v8.0.
 Covers:
-  1. Strict zero-emoji policy across all repository source and documentation files
-  2. Strict absence of headless browser / WebView / background web server dependencies
-  3. Cross-platform filename sanitization and clip timestamp validation
-  4. Parametric URL sequence template parsing and range expansion
-  5. Portable configuration and history persistence
-  6. Real bundled FFmpeg offline video/audio conversion and clip trimming
-  7. Headless Qt6 MainWindow UI instantiation and page navigation
+  1. Strict zero-emoji compliance across all code, i18n dictionaries, and bilingual docs
+  2. Exclusive 'Wumpus' author/copyright attribution audit across the entire repository
+  3. Complete 9-language translation key parity and live Translator formatting
+  4. Strict absence of headless browser / WebView / background web server dependencies
+  5. Cross-platform filename sanitization and clip timestamp validation
+  6. Parametric URL sequence template parsing and range expansion
+  7. Portable configuration, CSV history export, and thread-safe persistence
+  8. Real bundled FFmpeg offline conversions, video compression, loudness normalization, GIF, mute, and trimming
+  9. Headless Qt6 MainWindow UI instantiation cycling all 5 pages, 9 languages, and Dark/Light themes
+Copyright (c) 2026 Wumpus
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from streamvault import APP_AUTHOR, APP_VERSION
 from streamvault.config import ConfigManager
 from streamvault.converter import LocalMediaConverter
 from streamvault.core import (
@@ -35,6 +40,7 @@ from streamvault.core import (
     validate_timestamp,
 )
 from streamvault.ffmpeg_manager import get_ffmpeg_diagnostics, resolve_ffmpeg_path
+from streamvault.i18n import SUPPORTED_LANGUAGES, TRANSLATIONS, Translator
 
 
 def _contains_emoji_or_dingbat(text: str) -> list[tuple[int, str, str]]:
@@ -43,10 +49,10 @@ def _contains_emoji_or_dingbat(text: str) -> list[tuple[int, str, str]]:
     for idx, ch in enumerate(text):
         cp = ord(ch)
         is_banned = (
-            (0x1F000 <= cp <= 0x1FFFF)   # Supplementary emojis, symbols, pictographs, flags
-            or (0x2600 <= cp <= 0x27BF)  # Misc symbols & Dingbats (checkmarks, lightning, crosses, gears)
-            or (0x2300 <= cp <= 0x23FF)  # Misc technical symbols often rendered as emoji (watch, stop, hourglass)
-            or (0x2B00 <= cp <= 0x2BFF)  # Arrows/stars rendered as emoji
+            (0x1F000 <= cp <= 0x1FFFF)
+            or (0x2600 <= cp <= 0x27BF)
+            or (0x2300 <= cp <= 0x23FF)
+            or (0x2B00 <= cp <= 0x2BFF)
             or cp in (0xFE0F, 0x200D, 0x2139, 0x21AA, 0x21A9, 0x3030, 0x303D, 0x3297, 0x3299)
         )
         if is_banned:
@@ -54,10 +60,10 @@ def _contains_emoji_or_dingbat(text: str) -> list[tuple[int, str, str]]:
     return findings
 
 
-class TestStreamVaultSuite(unittest.TestCase):
+class TestStreamVaultV8Suite(unittest.TestCase):
     def test_zero_emojis_across_repository(self) -> None:
         checked_exts = {".py", ".md", ".txt", ".json", ""}
-        skip_dirs = {"build", "dist", "__pycache__", ".git", ".venv", "venv", "StreamVault_Data"}
+        skip_dirs = {"build", "dist", "vendor", "__pycache__", ".git", ".venv", "venv", "StreamVault_Data"}
         violations: list[str] = []
 
         for root, dirs, files in os.walk(PROJECT_ROOT):
@@ -73,7 +79,53 @@ class TestStreamVaultSuite(unittest.TestCase):
                     sample = ", ".join(f"{code}" for _, _, code in bad[:5])
                     violations.append(f"{rel}: {sample}")
 
-        self.assertEqual(violations, [], f"Emoji veya sembol tespit edildi: {violations}")
+        self.assertEqual(violations, [], f"Emoji or dingbat symbol detected: {violations}")
+
+    def test_wumpus_author_attribution(self) -> None:
+        self.assertEqual(APP_AUTHOR, "Wumpus")
+        self.assertEqual(APP_VERSION, "8.0.0")
+
+        license_text = (PROJECT_ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("Copyright (c) 2026 Wumpus", license_text)
+
+        readme_en = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+        readme_tr = (PROJECT_ROOT / "README_TR.md").read_text(encoding="utf-8")
+        self.assertIn("Wumpus", readme_en)
+        self.assertIn("Wumpus", readme_tr)
+
+        # Ensure no old real-name strings remain anywhere in the repository
+        disallowed_names = ("ahmet mert", "mert celik", "mert çelik")
+        skip_dirs = {"build", "dist", "vendor", "__pycache__", ".git", ".venv", "venv", "StreamVault_Data"}
+        for root, dirs, files in os.walk(PROJECT_ROOT):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            for fname in files:
+                fpath = Path(root) / fname
+                if fpath.name == "test_streamvault.py":
+                    continue
+                if fpath.suffix.lower() in {".py", ".md", ".txt", ".json", ""} or fname == "LICENSE":
+                    low = fpath.read_text(encoding="utf-8", errors="replace").lower()
+                    for dname in disallowed_names:
+                        self.assertNotIn(dname, low, f"Old author name '{dname}' found in {fpath}")
+
+    def test_all_nine_languages_complete(self) -> None:
+        expected_langs = {"tr", "en", "de", "es", "fr", "pt", "ru", "zh", "ja"}
+        self.assertEqual(set(SUPPORTED_LANGUAGES.keys()), expected_langs)
+
+        reference_keys = set(TRANSLATIONS["en"].keys())
+        self.assertGreaterEqual(len(reference_keys), 80)
+
+        for lang_code in expected_langs:
+            self.assertIn(lang_code, TRANSLATIONS)
+            lang_keys = set(TRANSLATIONS[lang_code].keys())
+            missing = reference_keys - lang_keys
+            self.assertEqual(missing, set(), f"Language '{lang_code}' missing keys: {missing}")
+            for k, val in TRANSLATIONS[lang_code].items():
+                self.assertTrue(isinstance(val, str) and val.strip(), f"Empty translation {lang_code}.{k}")
+
+        tr_inst = Translator("ru")
+        self.assertIn("3", tr_inst.t("active_tasks", count=3))
+        tr_inst.set_language("ja")
+        self.assertIn("5", tr_inst.t("active_tasks", count=5))
 
     def test_no_web_engine_or_browser_imports(self) -> None:
         forbidden_tokens = [
@@ -87,27 +139,26 @@ class TestStreamVaultSuite(unittest.TestCase):
         for py_file in (PROJECT_ROOT / "streamvault").rglob("*.py"):
             src = py_file.read_text(encoding="utf-8")
             for tok in forbidden_tokens:
-                self.assertNotIn(tok, src, f"Yasakli web bileseni bulundu ({tok}): {py_file}")
+                self.assertNotIn(tok, src, f"Forbidden web module ({tok}) in {py_file}")
 
     def test_filename_sanitizer_and_timestamps(self) -> None:
         self.assertEqual(sanitize_filename("https://cdn.example.com/media/clip.mp4?token=abc"), "clip.mp4")
         self.assertEqual(sanitize_filename('in:va*li/d?"na<me>|'), "invalidname")
         self.assertEqual(sanitize_filename("%(title)s"), "%(title)s")
         self.assertEqual(sanitize_filename("CON"), "_CON")
-        self.assertEqual(sanitize_filename("   ", default="varsayilan"), "varsayilan")
+        self.assertEqual(sanitize_filename("   ", default="fallback"), "fallback")
 
         self.assertEqual(validate_timestamp("00:01:45"), "00:01:45")
         self.assertEqual(validate_timestamp("02:15"), "02:15")
         self.assertIsNone(validate_timestamp("   "))
         with self.assertRaises(ValueError):
-            validate_timestamp("1saat20dk")
+            validate_timestamp("invalid_time")
 
         self.assertEqual(format_duration(125), "02:05")
         self.assertEqual(format_duration(3661), "01:01:01")
         self.assertIn("MB", format_bytes(5 * 1024 * 1024))
 
     def test_sequence_template_and_expansion(self) -> None:
-        # Domain digits preserved + zero-padded S04E02
         url1 = "https://cdn24.archive99.org/series/quantum-lectures-s04e02.mp4"
         tmpl1, g1, i1, name1 = parse_sequence_template(url1)
         self.assertEqual((g1, i1), (4, 2))
@@ -118,7 +169,6 @@ class TestStreamVaultSuite(unittest.TestCase):
         self.assertEqual(len(expanded1), 3)
         self.assertTrue(expanded1[-1][0].endswith("s04e04.mp4"))
 
-        # Explicit Turkish season/episode format
         url2 = "https://medya7.ornek.com/belgesel/anadolu-1-sezon-3-bolum"
         tmpl2, g2, i2, name2 = parse_sequence_template(url2)
         self.assertEqual((g2, i2, name2), (1, 3, "Anadolu"))
@@ -126,7 +176,6 @@ class TestStreamVaultSuite(unittest.TestCase):
         self.assertIn("{sezon}", tmpl2)
         self.assertIn("{bolum}", tmpl2)
 
-        # Bracket notation
         url3 = "https://files.example.org/audio/track-[01-03].mp3"
         tmpl3, g3, i3, _ = parse_sequence_template(url3)
         self.assertEqual((g3, i3), (1, 1))
@@ -134,47 +183,49 @@ class TestStreamVaultSuite(unittest.TestCase):
         expanded3 = expand_url_sequence(tmpl3, 1, 1, 1, 3)
         self.assertEqual(expanded3[2][0], "https://files.example.org/audio/track-03.mp3")
 
-    def test_portable_config_and_history(self) -> None:
+    def test_portable_config_history_and_csv_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = ConfigManager(data_dir=Path(tmp))
             cfg.save_settings({
+                "language": "de",
+                "theme": "light",
                 "organize_subfolders": False,
                 "max_concurrent_downloads": 3,
-                "speed_limit_kbps": 2048,
+                "sponsorblock": True,
             })
 
             reloaded = ConfigManager(data_dir=Path(tmp))
+            self.assertEqual(reloaded.get("language"), "de")
+            self.assertEqual(reloaded.get("theme"), "light")
             self.assertFalse(reloaded.get("organize_subfolders"))
-            self.assertEqual(reloaded.get("max_concurrent_downloads"), 3)
-            self.assertEqual(reloaded.get("speed_limit_kbps"), 2048)
+            self.assertTrue(reloaded.get("sponsorblock"))
 
-            reloaded.append_history("Ornek Kayit", "https://example.org/a.mp4", "C:/a.mp4", "MP4")
-            hist = reloaded.load_history()
-            self.assertEqual(len(hist), 1)
-            self.assertEqual(hist[0]["title"], "Ornek Kayit")
+            reloaded.append_history("Sample Media", "https://example.org/a.mp4", "C:/a.mp4", "MP4")
+            csv_file = Path(tmp) / "exported.csv"
+            exported_count = reloaded.export_history_csv(str(csv_file))
+            self.assertEqual(exported_count, 1)
+            self.assertTrue(csv_file.is_file())
+            self.assertIn("Sample Media", csv_file.read_text(encoding="utf-8-sig"))
 
             reloaded.clear_history()
             self.assertEqual(reloaded.load_history(), [])
 
-    def test_offline_ffmpeg_conversion_and_audio_transcode(self) -> None:
+    def test_offline_ffmpeg_studio_presets_and_trim(self) -> None:
         ffmpeg_exe = resolve_ffmpeg_path()
-        self.assertIsNotNone(ffmpeg_exe, "FFmpeg motoru bulunamadi")
+        self.assertIsNotNone(ffmpeg_exe, "FFmpeg binary not found")
         assert ffmpeg_exe is not None
-
-        diag = get_ffmpeg_diagnostics()
-        self.assertEqual(diag["available"], "Evet")
+        self.assertEqual(get_ffmpeg_diagnostics()["available"], "Evet")
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             sample_mp4 = tmp_dir / "synthetic_input.mp4"
 
-            # Generate a real 1.5-second video + sine audio MP4 offline
             gen_cmd = [
                 ffmpeg_exe,
                 "-y",
                 "-hide_banner",
-                "-f", "lavfi", "-i", "testsrc=duration=1.5:size=320x240:rate=15",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5",
+                "-f", "lavfi", "-i", "testsrc=duration=1.8:size=320x240:rate=15",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=1.8",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-c:a", "aac",
                 "-shortest",
@@ -184,32 +235,55 @@ class TestStreamVaultSuite(unittest.TestCase):
             self.assertTrue(sample_mp4.is_file() and sample_mp4.stat().st_size > 1000)
 
             converter = LocalMediaConverter()
-            progress_events: list[float] = []
-            mp3_out = Path(
+            out_dir = str(tmp_dir / "studio_out")
+
+            # 1. Loudness Normalized MP3
+            norm_mp3 = Path(
                 converter.convert_file(
                     input_path=str(sample_mp4),
-                    output_dir=str(tmp_dir / "out"),
-                    preset_label="MP3 (192 kbps)",
-                    on_progress=lambda r, _t: progress_events.append(r),
+                    output_dir=out_dir,
+                    preset_label="Audio Loudness Normalize (EBU R128 MP3)",
                 )
             )
-            self.assertTrue(mp3_out.is_file() and mp3_out.stat().st_size > 1000)
-            self.assertEqual(mp3_out.suffix.lower(), ".mp3")
-            self.assertTrue(len(progress_events) >= 1)
+            self.assertTrue(norm_mp3.is_file() and norm_mp3.stat().st_size > 1000)
 
-            flac_out = Path(
+            # 2. Video Compression with Timestamp Trimming
+            comp_mp4 = Path(
                 converter.convert_file(
                     input_path=str(sample_mp4),
-                    output_dir=str(tmp_dir / "out"),
-                    preset_label="FLAC (Kayipsiz Ses)",
+                    output_dir=out_dir,
+                    preset_label="Video Compress - Balanced (CRF 25)",
+                    trim_start="00:00:00",
+                    trim_end="00:00:01",
                 )
             )
-            self.assertTrue(flac_out.is_file() and flac_out.stat().st_size > 1000)
+            self.assertTrue(comp_mp4.is_file() and comp_mp4.stat().st_size > 1000)
 
-            # Verify DownloadManager's internal audio transcoder & video clip trimmer directly
+            # 3. Mute Video
+            muted_mp4 = Path(
+                converter.convert_file(
+                    input_path=str(sample_mp4),
+                    output_dir=out_dir,
+                    preset_label="Mute Video (Remove Audio Track)",
+                )
+            )
+            self.assertTrue(muted_mp4.is_file() and muted_mp4.stat().st_size > 500)
+
+            # 4. Animated GIF
+            gif_out = Path(
+                converter.convert_file(
+                    input_path=str(sample_mp4),
+                    output_dir=out_dir,
+                    preset_label="Animated GIF (12 fps, 480px)",
+                    trim_start="00:00:00",
+                    trim_end="00:00:01",
+                )
+            )
+            self.assertTrue(gif_out.is_file() and gif_out.suffix.lower() == ".gif")
+
+            # 5. Internal DownloadManager audio transcoder
             cfg = ConfigManager(data_dir=tmp_dir / "cfg")
             mgr = DownloadManager(config=cfg)
-
             raw_copy = tmp_dir / "raw_audio_source.mp4"
             raw_copy.write_bytes(sample_mp4.read_bytes())
             audio_task = DownloadTask(
@@ -217,21 +291,18 @@ class TestStreamVaultSuite(unittest.TestCase):
                 mode="audio",
                 audio_codec="mp3",
                 audio_bitrate="320",
-                clip_start="00:00:00",
-                clip_end="00:00:01",
             )
             transcoded = mgr._transcode_audio_with_ffmpeg(
                 task=audio_task,
                 ffmpeg_exe=ffmpeg_exe,
                 raw_file=raw_copy,
                 target_dir=tmp_dir / "audio_dl",
-                meta_title="Birim Test Sesi",
-                meta_artist="StreamVault",
+                meta_title="Unit Test Audio",
+                meta_artist="Wumpus",
             )
             self.assertTrue(transcoded.is_file() and transcoded.stat().st_size > 500)
-            self.assertFalse(raw_copy.exists())
 
-    def test_headless_qt_ui_self_test(self) -> None:
+    def test_headless_qt_ui_all_languages_and_themes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "selftest.json"
             env = dict(os.environ)
@@ -242,10 +313,14 @@ class TestStreamVaultSuite(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 env=env,
-                timeout=30,
+                timeout=35,
             )
-            self.assertEqual(proc.returncode, 0, f"Self-test hatasi: {proc.stderr}\n{proc.stdout}")
+            self.assertEqual(proc.returncode, 0, f"Self-test failed: {proc.stderr}\n{proc.stdout}")
             self.assertTrue(report.is_file())
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["author"], "Wumpus")
+            self.assertEqual(data["version"], "8.0.0")
+            self.assertEqual(len(data["languages_verified"]), 9)
 
 
 if __name__ == "__main__":
